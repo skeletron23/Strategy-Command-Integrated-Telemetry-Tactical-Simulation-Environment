@@ -8,7 +8,16 @@ import StintProjection from './components/StintProjection';
 import LapTimingTable from './components/LapTimingTable';
 
 export default function App() {
-  const { telemetryRef, trackPathRef, connected: telemetryConnected, lapTimes, lap } = useTelemetry();
+  const {
+    driversRef,
+    trackPathsRef,
+    selectedDriver,
+    selectDriver,
+    connected: telemetryConnected,
+    lapTimes,
+    lap,
+  } = useTelemetry();
+
   const { prediction, connected: inferenceConnected } = useInference(lap);
 
   return (
@@ -19,9 +28,17 @@ export default function App() {
         lap={lap}
       />
 
-      <TelemetryPanel telemetryRef={telemetryRef} />
+      <TelemetryPanel
+        driversRef={driversRef}
+        selectedDriver={selectedDriver}
+      />
 
-      <TrackMap trackPathRef={trackPathRef} telemetryRef={telemetryRef} />
+      <TrackMap
+        driversRef={driversRef}
+        trackPathsRef={trackPathsRef}
+        selectedDriver={selectedDriver}
+        selectDriver={selectDriver}
+      />
 
       <div className="strategy-panel">
         <StintProjection prediction={prediction} />

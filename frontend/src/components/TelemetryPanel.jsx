@@ -24,10 +24,12 @@ function lerp(current, target, dt) {
   return current + (target - current) * t;
 }
 
-export default function TelemetryPanel({ telemetryRef }) {
+export default function TelemetryPanel({ driversRef, selectedDriver }) {
   const canvasRef = useRef(null);
   const wrapperRef = useRef(null);
   const rafRef = useRef(null);
+  const selectedRef = useRef(selectedDriver);
+  selectedRef.current = selectedDriver; // keep in sync for the rAF closure
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -76,8 +78,8 @@ export default function TelemetryPanel({ telemetryRef }) {
       const dt = Math.min((now - lastTime) / 1000, 0.1); // cap at 100ms to avoid jumps
       lastTime = now;
 
-      // ── Read target values from ref ──
-      const data = telemetryRef.current;
+      // ── Read target values from selected driver ──
+      const data = selectedRef.current != null ? driversRef.current?.[selectedRef.current] : null;
       const targetSpeed = data?.speed || 0;
       const targetRpm = data?.rpm || 0;
       const targetGear = data?.gear || 0;
@@ -105,6 +107,18 @@ export default function TelemetryPanel({ telemetryRef }) {
       // ── Clear and draw ──
       ctx.clearRect(0, 0, cssW, cssH);
 
+      if (!data) {
+        // No driver selected — show placeholder
+        ctx.fillStyle = COLORS.textMuted;
+        ctx.font = `13px ${FONT_MONO}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('CLICK A DRIVER ON', cssW / 2, cssH / 2 - 8);
+        ctx.fillText('THE TRACK MAP', cssW / 2, cssH / 2 + 10);
+        rafRef.current = requestAnimationFrame(draw);
+        return;
+      }
+
       const w = cssW;
       const h = cssH;
 
@@ -117,6 +131,16 @@ export default function TelemetryPanel({ telemetryRef }) {
       const cardRadius = 16;
 
       let y = 12; // top padding matching .telemetry-panel padding
+
+      // ===== DRIVER HEADER =====
+      const driverAbbrev = data.abbreviation || `D${selectedRef.current}`;
+      const driverColour = data.colour || '#00d4ff';
+      ctx.fillStyle = driverColour;
+      ctx.font = `700 14px ${FONT_MONO}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(driverAbbrev, cardPadX + cardPadInner, y);
+      y += 26;
 
       // ===== SPEED CARD =====
       const speedCardH = 110;
