@@ -1,23 +1,28 @@
 import React, { useRef, useEffect } from 'react';
 
-const LERP_SPEED = 12;
-const TRACE_LEN = 120; // ~6 seconds at 20Hz or ~12s at 10Hz
+const TRACE_LEN = 120;
 
-function lerp(current, target, dt) {
-  const t = 1 - Math.exp(-LERP_SPEED * dt);
-  return current + (target - current) * t;
-}
-
-export default function TelemetryPanel({ driversRef, selectedDriver, sessionMetaRef }) {
-  const rafRef = useRef(null);
+export default function TelemetryPanel({
+  driversRef,
+  selectedDriver,
+  sessionMetaRef,
+  sessionVersion,
+  subscribeRender,
+  isPaused = false,
+}) {
   const selectedRef = useRef(selectedDriver);
   const prevDriverRef = useRef(selectedDriver);
+  const isPausedRef = useRef(isPaused);
+  const lastSampleTsRef = useRef(null);
+  const lastRenderedTsRef = useRef(null);
+  const renderRef = useRef(() => {});
 
-  // DOM refs updated directly in rAF (zero React re-renders)
   const emptyRef = useRef(null);
   const contentRef = useRef(null);
   const headerBadgeRef = useRef(null);
   const headerMetaRef = useRef(null);
+  const headerLapRef = useRef(null);
+  const headerTurnRef = useRef(null);
   const speedTextRef = useRef(null);
   const speedArcRef = useRef(null);
   const drsRef = useRef(null);
@@ -33,39 +38,30 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
   const traceCanvasRef = useRef(null);
 
   const traceBufferRef = useRef([]);
-  const displayRef = useRef({
-    speed: 0,
-    rpm: 0,
-    gear: 0,
-    throttle: 0,
-    brake: 0,
-    gForce: 0,
-  });
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
+  useEffect(() => {
+    traceBufferRef.current = [];
+    lastSampleTsRef.current = null;
+    lastRenderedTsRef.current = null;
+    renderRef.current();
+  }, [sessionVersion]);
 
   useEffect(() => {
     selectedRef.current = selectedDriver;
-    // Snap values and reset sparkline trace when switching driver
     if (prevDriverRef.current !== selectedDriver) {
       prevDriverRef.current = selectedDriver;
       traceBufferRef.current = [];
-      const data = selectedDriver != null ? driversRef.current?.[selectedDriver] : null;
-      if (data) {
-        displayRef.current = {
-          speed: data.speed || 0,
-          rpm: data.rpm || 0,
-          gear: data.gear || 0,
-          throttle: data.throttle || 0,
-          brake: data.brake || 0,
-          gForce: data.g_force || 0,
-        };
-      }
+      lastSampleTsRef.current = null;
+      lastRenderedTsRef.current = null;
     }
-  }, [selectedDriver, driversRef]);
+    renderRef.current();
+  }, [selectedDriver]);
 
   useEffect(() => {
-    let lastTime = performance.now();
-    let traceSampleTick = 0;
-
     function drawTrace(buffer) {
       const canvas = traceCanvasRef.current;
       if (!canvas) return;
@@ -86,7 +82,6 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle mid-grid
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 1;
       for (const yRatio of [0.25, 0.5, 0.75]) {
@@ -119,46 +114,48 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
       plotLine((p) => p.brake, '#e10600', 100);
     }
 
-    function tick(now) {
-      const dt = Math.min((now - lastTime) / 1000, 0.1);
-      lastTime = now;
-
+    function renderDriver() {
       const sel = selectedRef.current;
       const data = sel != null ? driversRef.current?.[sel] : null;
 
       if (!data) {
+        lastRenderedTsRef.current = null;
         if (emptyRef.current) emptyRef.current.style.display = 'flex';
         if (contentRef.current) contentRef.current.style.display = 'none';
-        rafRef.current = requestAnimationFrame(tick);
         return;
       }
+
+      // Skip redundant DOM & trace redraws when other drivers update
+      if (data.timestamp != null && data.timestamp === lastRenderedTsRef.current) {
+        return;
+      }
+      lastRenderedTsRef.current = data.timestamp ?? null;
 
       if (emptyRef.current) emptyRef.current.style.display = 'none';
       if (contentRef.current) contentRef.current.style.display = 'flex';
 
-      const d = displayRef.current;
-      d.speed = lerp(d.speed, data.speed || 0, dt);
-      d.rpm = lerp(d.rpm, data.rpm || 0, dt);
-      d.throttle = lerp(d.throttle, data.throttle || 0, dt);
-      d.brake = lerp(d.brake, data.brake || 0, dt);
-      d.gForce = lerp(d.gForce, data.g_force || 0, dt);
-      d.gear = data.gear || 0;
-
-      // Driver header
       const rosterDriver = sessionMetaRef.current?.drivers?.find((r) => r.driver === sel);
       if (headerBadgeRef.current) {
         headerBadgeRef.current.textContent = `#${sel} ${data.abbreviation || ''}`;
         headerBadgeRef.current.style.color = data.colour || '#00d4ff';
       }
       if (headerMetaRef.current) {
-        const turnTxt = data.turn === 'Straight' ? 'STR' : `T${data.turn}`;
-        const teamTxt = rosterDriver?.team ? `${rosterDriver.team} · ` : '';
-        headerMetaRef.current.textContent = `${teamTxt}L${data.lap || 1} · ${turnTxt}`;
+        headerMetaRef.current.textContent = rosterDriver?.team || '';
+      }
+      if (headerLapRef.current) {
+        headerLapRef.current.textContent = `LAP ${data.lap || 1}`;
+      }
+      if (headerTurnRef.current) {
+        const rawTurn = data.turn;
+        const isStraight = !rawTurn || rawTurn === 'Straight';
+        headerTurnRef.current.textContent = isStraight ? 'STRAIGHT' : `TURN ${rawTurn}`;
+        headerTurnRef.current.className = `turn-badge ${
+          isStraight ? 'turn-badge--straight' : 'turn-badge--corner'
+        }`;
       }
 
-      // Speed ring (270 deg arc, r=28 => circumference = 175.93, 270deg = 131.95)
-      const speedVal = Math.round(d.speed);
-      const speedPct = Math.min(1, d.speed / 370);
+      const speedVal = Math.round(data.speed || 0);
+      const speedPct = Math.min(1, speedVal / 370);
       if (speedTextRef.current) speedTextRef.current.textContent = String(speedVal);
       if (speedArcRef.current) {
         const arcLen = 131.95;
@@ -167,7 +164,6 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
           speedPct > 0.75 ? '#e10600' : speedPct > 0.55 ? '#ff8c00' : speedPct > 0.3 ? '#00d4ff' : '#00e676';
       }
 
-      // DRS badge
       if (drsRef.current) {
         const drsVal = data.drs || 0;
         if (drsVal >= 2) {
@@ -182,9 +178,8 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
         }
       }
 
-      // RPM
-      const rpmVal = Math.round(d.rpm);
-      const rpmPct = Math.min(100, Math.max(0, (d.rpm / 15000) * 100));
+      const rpmVal = Math.round(data.rpm || 0);
+      const rpmPct = Math.min(100, Math.max(0, (rpmVal / 15000) * 100));
       if (rpmTextRef.current) rpmTextRef.current.textContent = rpmVal.toLocaleString();
       if (rpmBarRef.current) {
         rpmBarRef.current.style.width = `${rpmPct}%`;
@@ -196,59 +191,62 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
               : 'linear-gradient(90deg, #00d4ff, #00e676)';
       }
 
-      // Gear
+      const gearVal = data.gear || 0;
       if (gearTextRef.current) {
-        gearTextRef.current.textContent = d.gear === 0 ? 'N' : String(d.gear);
+        gearTextRef.current.textContent = gearVal === 0 ? 'N' : String(gearVal);
       }
       gearDotsRef.current.forEach((dot, idx) => {
         if (!dot) return;
-        if (idx < d.gear) dot.classList.add('gear-dot--active');
+        if (idx < gearVal) dot.classList.add('gear-dot--active');
         else dot.classList.remove('gear-dot--active');
       });
 
-      // Throttle & Brake
-      const thrVal = Math.round(d.throttle);
+      const thrVal = Math.round(data.throttle || 0);
       if (throttleTextRef.current) throttleTextRef.current.textContent = String(thrVal);
       if (throttleBarRef.current) throttleBarRef.current.style.width = `${Math.min(100, Math.max(0, thrVal))}%`;
 
-      const brkVal = Math.round(d.brake);
+      const brkVal = Math.round(data.brake || 0);
       if (brakeTextRef.current) {
         brakeTextRef.current.textContent = String(brkVal);
         brakeTextRef.current.style.color = brkVal > 0 ? '#e10600' : '#f0f2f5';
       }
       if (brakeBarRef.current) brakeBarRef.current.style.width = `${Math.min(100, Math.max(0, brkVal))}%`;
 
-      // G-Force
       if (gForceTextRef.current) {
-        const gf = d.gForce;
+        const gf = Number(data.g_force || 0);
         gForceTextRef.current.textContent = `${gf > 0 ? '+' : ''}${gf.toFixed(2)}`;
         gForceTextRef.current.className = `telem-card__value gforce-value ${
           gf > 0.3 ? 'gforce-positive' : gf < -0.3 ? 'gforce-negative' : 'gforce-neutral'
         }`;
       }
 
-      // Sample sparkline every ~3 frames (~20 Hz)
-      traceSampleTick += 1;
-      if (traceSampleTick % 3 === 0) {
+      const ts = data.timestamp;
+      const hasNewSample =
+        !isPausedRef.current &&
+        (ts != null ? ts !== lastSampleTsRef.current : true);
+
+      if (hasNewSample) {
+        if (ts != null) lastSampleTsRef.current = ts;
         traceBufferRef.current.push({
-          speed: data.speed || 0,
-          throttle: data.throttle || 0,
-          brake: data.brake || 0,
+          speed: speedVal,
+          throttle: thrVal,
+          brake: brkVal,
         });
         if (traceBufferRef.current.length > TRACE_LEN) {
           traceBufferRef.current.shift();
         }
-        drawTrace(traceBufferRef.current);
       }
-
-      rafRef.current = requestAnimationFrame(tick);
+      drawTrace(traceBufferRef.current);
     }
 
-    rafRef.current = requestAnimationFrame(tick);
+    renderRef.current = renderDriver;
+    renderDriver();
+
+    const unsubscribe = subscribeRender ? subscribeRender(renderDriver) : () => {};
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      unsubscribe();
     };
-  }, [driversRef, sessionMetaRef]);
+  }, [driversRef, sessionMetaRef, subscribeRender]);
 
   return (
     <div className="telemetry-panel">
@@ -258,8 +256,14 @@ export default function TelemetryPanel({ driversRef, selectedDriver, sessionMeta
 
       <div ref={contentRef} className="telemetry-stack" style={{ display: 'none' }}>
         <div className="telem-driver-header glass-panel-active">
-          <span ref={headerBadgeRef} className="telem-driver-header__name">—</span>
-          <span ref={headerMetaRef} className="telem-driver-header__meta">—</span>
+          <div className="telem-driver-header__top">
+            <span ref={headerBadgeRef} className="telem-driver-header__name">—</span>
+            <span ref={headerMetaRef} className="telem-driver-header__meta">—</span>
+          </div>
+          <div className="telem-driver-header__sub">
+            <span ref={headerLapRef} className="lap-pill">LAP 1</span>
+            <span ref={headerTurnRef} className="turn-badge turn-badge--straight">STRAIGHT</span>
+          </div>
         </div>
 
         <div className="telem-card glass-panel">

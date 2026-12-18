@@ -231,6 +231,24 @@ export default function useTelemetry() {
   const standingsTimer = useRef(null);
   const selectedDriverRef = useRef(null);
   const modeRef = useRef(mode);
+  const renderListenersRef = useRef(new Set());
+
+  const subscribeRender = useCallback((fn) => {
+    renderListenersRef.current.add(fn);
+    return () => {
+      renderListenersRef.current.delete(fn);
+    };
+  }, []);
+
+  const notifyRenderListeners = useCallback(() => {
+    renderListenersRef.current.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }, []);
 
   useEffect(() => {
     selectedDriverRef.current = selectedDriver;
@@ -286,7 +304,8 @@ export default function useTelemetry() {
       });
     }
     setSessionVersion((v) => v + 1);
-  }, []);
+    notifyRenderListeners();
+  }, [notifyRenderListeners]);
 
   const refreshLapTimesForUI = useCallback((activeStandings) => {
     const target = selectedDriverRef.current ?? activeStandings?.[0]?.driver;
@@ -481,8 +500,9 @@ export default function useTelemetry() {
         const frame = generateDemoFrame(driverMeta, idx, ds.drivers.length, ds.simElapsedS);
         processTelemetryFrame(frame);
       });
+      notifyRenderListeners();
     }, DEMO_UPDATE_INTERVAL_MS);
-  }, [processTelemetryFrame, stopDemoTimer]);
+  }, [notifyRenderListeners, processTelemetryFrame, stopDemoTimer]);
 
   const startDemoMode = useCallback((driverIds = 'all', speed = 1.0) => {
     stopDemoTimer();
@@ -620,30 +640,43 @@ export default function useTelemetry() {
 
         ws.onmessage = (event) => {
           if (typeof event.data !== 'string') return;
-          let data;
+          let payload;
           try {
-            data = JSON.parse(event.data);
+            payload = JSON.parse(event.data);
           } catch {
             return;
           }
-          if (!data) return;
-          if (handleControlEnvelope(data)) {
-            if (
-              data.type === 'stream_state' &&
-              data.state === 'idle' &&
-              !demoStateRef.current.active &&
-              Object.keys(driversRef.current).length === 0
-            ) {
-              startDemoMode('all', 1.0);
+          if (!payload) return;
+
+          const items = payload.type === 'batch' && Array.isArray(payload.items)
+            ? payload.items
+            : [payload];
+
+          let updated = false;
+          for (const data of items) {
+            if (!data) continue;
+            if (handleControlEnvelope(data)) {
+              if (
+                data.type === 'stream_state' &&
+                data.state === 'idle' &&
+                !demoStateRef.current.active &&
+                Object.keys(driversRef.current).length === 0
+              ) {
+                startDemoMode('all', 1.0);
+              }
+              continue;
             }
-            return;
+            if (demoStateRef.current.active) {
+              stopDemoTimer();
+              resetSessionState();
+              setMode('replay');
+            }
+            processTelemetryFrame(data);
+            updated = true;
           }
-          if (demoStateRef.current.active) {
-            stopDemoTimer();
-            resetSessionState();
-            setMode('replay');
+          if (updated) {
+            notifyRenderListeners();
           }
-          processTelemetryFrame(data);
         };
 
         ws.onclose = () => {
@@ -678,13 +711,14 @@ export default function useTelemetry() {
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, [handleControlEnvelope, processTelemetryFrame, resetSessionState, startDemoMode, startDemoTimerLoop, stopDemoTimer]);
+  }, [handleControlEnvelope, notifyRenderListeners, processTelemetryFrame, resetSessionState, startDemoMode, startDemoTimerLoop, stopDemoTimer]);
 
   return {
     driversRef,
     trackPathsRef,
     sessionMetaRef,
     sessionVersion,
+    subscribeRender,
     selectedDriver,
     selectDriver,
     connected,

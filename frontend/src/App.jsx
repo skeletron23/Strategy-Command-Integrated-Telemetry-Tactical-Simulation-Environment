@@ -14,6 +14,7 @@ export default function App() {
     trackPathsRef,
     sessionMetaRef,
     sessionVersion,
+    subscribeRender,
     selectedDriver,
     selectDriver,
     connected,
@@ -53,6 +54,9 @@ export default function App() {
         driversRef={driversRef}
         selectedDriver={selectedDriver}
         sessionMetaRef={sessionMetaRef}
+        sessionVersion={sessionVersion}
+        subscribeRender={subscribeRender}
+        isPaused={streamState?.state === 'paused' || streamState?.state === 'idle'}
       />
 
       <div className="center-stage">
@@ -61,6 +65,7 @@ export default function App() {
           trackPathsRef={trackPathsRef}
           sessionMetaRef={sessionMetaRef}
           sessionVersion={sessionVersion}
+          subscribeRender={subscribeRender}
           trackName={sessionInfo?.track}
           selectedDriver={selectedDriver}
           selectDriver={selectDriver}

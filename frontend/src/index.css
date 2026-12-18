@@ -304,9 +304,55 @@ body {
 .telem-driver-header {
   padding: 10px 12px;
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.telem-driver-header__top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.telem-driver-header__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lap-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+
+.turn-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+
+.turn-badge--straight {
+  background: rgba(0, 212, 255, 0.12);
+  color: var(--cyan);
+  border: 1px solid rgba(0, 212, 255, 0.3);
+}
+
+.turn-badge--corner {
+  background: rgba(255, 140, 0, 0.18);
+  color: var(--amber);
+  border: 1px solid rgba(255, 140, 0, 0.45);
 }
 
 .telem-driver-header__name {

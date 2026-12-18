@@ -1,21 +1,16 @@
 import React, { useRef, useEffect, useState } from 'react';
 
-const LERP_SPEED = 14;
 const DOT_RADIUS = 5.5;
 const GLOW_RADIUS = 11;
 const SELECTED_GLOW = 17;
 const CLICK_THRESHOLD_PX = 22;
-
-function lerp(current, target, dt) {
-  const t = 1 - Math.exp(-LERP_SPEED * dt);
-  return current + (target - current) * t;
-}
 
 export default function TrackMap({
   driversRef,
   trackPathsRef,
   sessionMetaRef,
   sessionVersion,
+  subscribeRender,
   trackName,
   selectedDriver,
   selectDriver,
@@ -25,7 +20,6 @@ export default function TrackMap({
   const trackCanvasRef = useRef(null);
   const carCanvasRef = useRef(null);
   const wrapperRef = useRef(null);
-  const rafRef = useRef(null);
   const locationRef = useRef(null);
 
   const [showCorners, setShowCorners] = useState(true);
@@ -38,8 +32,13 @@ export default function TrackMap({
   const statusRef = useRef(trackStatus);
   const flagsRef = useRef({ showCorners, showLabels, showTrail });
 
+  const redrawTrackRef = useRef(() => {});
+  const redrawCarsRef = useRef(() => {});
+  const lastLocTextRef = useRef('');
+
   useEffect(() => {
     selectedRef.current = selectedDriver;
+    redrawCarsRef.current();
   }, [selectedDriver]);
 
   useEffect(() => {
@@ -48,29 +47,24 @@ export default function TrackMap({
 
   useEffect(() => {
     modeRef.current = mode;
+    redrawCarsRef.current();
   }, [mode]);
 
   useEffect(() => {
     statusRef.current = trackStatus;
+    redrawTrackRef.current();
   }, [trackStatus]);
 
   useEffect(() => {
     flagsRef.current = { showCorners, showLabels, showTrail };
+    redrawTrackRef.current();
+    redrawCarsRef.current();
   }, [showCorners, showLabels, showTrail]);
 
-  const displayRef = useRef({});
-  const redrawTrackRef = useRef(() => {});
-
-  // Clear smoothed positions whenever session changes
   useEffect(() => {
-    displayRef.current = {};
     redrawTrackRef.current();
+    redrawCarsRef.current();
   }, [sessionVersion]);
-
-  // Redraw static layer if corner toggle or track status changes
-  useEffect(() => {
-    redrawTrackRef.current();
-  }, [showCorners, trackStatus]);
 
   useEffect(() => {
     const trackCanvas = trackCanvasRef.current;
@@ -86,6 +80,7 @@ export default function TrackMap({
     let maxDrawArea = 0;
     let offsetX = 0;
     let offsetY = 0;
+    let openf1OutlineCounter = 0;
     const PADDING = 34;
 
     function recomputeMapping() {
@@ -110,7 +105,6 @@ export default function TrackMap({
       const meta = sessionMetaRef.current;
       let outline = meta?.track_outline;
 
-      // Fallback for sources without precomputed outline (e.g. OpenF1 live): use longest trail
       if (!outline || outline.length < 10) {
         const tp = trackPathsRef.current;
         let best = null;
@@ -134,7 +128,6 @@ export default function TrackMap({
 
       const isClosedLoop = Boolean(meta?.track_outline && meta.track_outline.length >= 10);
 
-      // Outer track edge
       trackCtx.beginPath();
       const first = toScreen(outline[0]);
       trackCtx.moveTo(first.x, first.y);
@@ -149,7 +142,6 @@ export default function TrackMap({
       trackCtx.lineJoin = 'round';
       trackCtx.stroke();
 
-      // Inner racing surface
       trackCtx.beginPath();
       trackCtx.moveTo(first.x, first.y);
       for (let i = 1; i < outline.length; i++) {
@@ -161,7 +153,6 @@ export default function TrackMap({
       trackCtx.lineWidth = 4;
       trackCtx.stroke();
 
-      // Start/Finish marker
       if (isClosedLoop && outline.length > 2) {
         const p0 = toScreen(outline[0]);
         const p1 = toScreen(outline[1]);
@@ -178,7 +169,6 @@ export default function TrackMap({
         trackCtx.restore();
       }
 
-      // Corner markers
       const corners = meta?.corners;
       if (flagsRef.current.showCorners && Array.isArray(corners) && corners.length > 0) {
         trackCtx.font = '600 9px "JetBrains Mono", monospace';
@@ -201,84 +191,17 @@ export default function TrackMap({
       }
     }
 
-    redrawTrackRef.current = drawStaticTrack;
-
-    function resizeCanvas() {
-      const dpr = window.devicePixelRatio || 1;
-      cssW = wrapper.clientWidth;
-      cssH = wrapper.clientHeight;
+    function drawCars() {
       if (cssW === 0 || cssH === 0) return;
-
-      trackCanvas.width = cssW * dpr;
-      trackCanvas.height = cssH * dpr;
-      trackCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      carCanvas.width = cssW * dpr;
-      carCanvas.height = cssH * dpr;
-      carCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      recomputeMapping();
-      drawStaticTrack();
-    }
-
-    // Screen-space hit testing using rendered lerped positions
-    function handleClick(e) {
-      const rect = carCanvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      const drivers = driversRef.current;
-      const disp = displayRef.current;
-      let closestDriver = null;
-      let closestDistPx = Infinity;
-
-      for (const [dnum, data] of Object.entries(drivers)) {
-        if (!data) continue;
-        const driverNum = parseInt(dnum, 10);
-        const pt = disp[driverNum] || data;
-        const screenPt = toScreen(pt);
-        const dx = screenPt.x - sx;
-        const dy = screenPt.y - sy;
-        const distPx = Math.sqrt(dx * dx + dy * dy);
-        if (distPx <= CLICK_THRESHOLD_PX && distPx < closestDistPx) {
-          closestDistPx = distPx;
-          closestDriver = driverNum;
-        }
-      }
-
-      if (closestDriver !== null && selectRef.current) {
-        selectRef.current(closestDriver);
-      }
-    }
-
-    resizeCanvas();
-    const ro = new ResizeObserver(() => resizeCanvas());
-    ro.observe(wrapper);
-    carCanvas.addEventListener('click', handleClick);
-
-    const disp = displayRef.current;
-    let lastTime = performance.now();
-    let frameTick = 0;
-
-    function draw(now) {
-      if (cssW === 0 || cssH === 0) {
-        rafRef.current = requestAnimationFrame(draw);
-        return;
-      }
-
-      const dt = Math.min((now - lastTime) / 1000, 0.1);
-      lastTime = now;
-      frameTick += 1;
 
       const drivers = driversRef.current;
       const hasDrivers = drivers && Object.keys(drivers).length > 0;
 
-      // In OpenF1 mode without precomputed outline, refresh static canvas periodically
-      if (
-        frameTick % 20 === 0 &&
-        (!sessionMetaRef.current?.track_outline || sessionMetaRef.current.track_outline.length < 10)
-      ) {
-        drawStaticTrack();
+      if (!sessionMetaRef.current?.track_outline || sessionMetaRef.current.track_outline.length < 10) {
+        openf1OutlineCounter += 1;
+        if (openf1OutlineCounter % 10 === 0) {
+          drawStaticTrack();
+        }
       }
 
       carCtx.clearRect(0, 0, cssW, cssH);
@@ -290,14 +213,12 @@ export default function TrackMap({
         carCtx.textBaseline = 'middle';
         const msg =
           modeRef.current === 'loading'
-            ? 'LOADING FASTF1 SESSION TELEMETRY…'
+            ? 'LOADING SESSION TELEMETRY…'
             : 'AWAITING TRACK TELEMETRY…';
         carCtx.fillText(msg, cssW / 2, cssH / 2);
-        rafRef.current = requestAnimationFrame(draw);
         return;
       }
 
-      // Optional selected-driver trail
       const selNum = selectedRef.current;
       if (flagsRef.current.showTrail && selNum != null && trackPathsRef.current[selNum]?.length > 2) {
         const trail = trackPathsRef.current[selNum];
@@ -317,7 +238,6 @@ export default function TrackMap({
         carCtx.stroke();
       }
 
-      // Sort so selected driver draws on top
       const entries = Object.entries(drivers).sort(([a], [b]) => {
         if (parseInt(a, 10) === selNum) return 1;
         if (parseInt(b, 10) === selNum) return -1;
@@ -331,14 +251,8 @@ export default function TrackMap({
         const colour = data.colour || '#ff0000';
         const abbrev = data.abbreviation || String(driverNum);
 
-        if (!disp[driverNum]) {
-          disp[driverNum] = { x: data.x, y: data.y };
-        } else {
-          disp[driverNum].x = lerp(disp[driverNum].x, data.x, dt);
-          disp[driverNum].y = lerp(disp[driverNum].y, data.y, dt);
-        }
-
-        const pos = toScreen(disp[driverNum]);
+        // Plot exact latest coordinates directly — no interpolation lag
+        const pos = toScreen(data);
 
         if (isSelected) {
           carCtx.beginPath();
@@ -353,13 +267,11 @@ export default function TrackMap({
           carCtx.stroke();
         }
 
-        // Glow
         carCtx.beginPath();
         carCtx.arc(pos.x, pos.y, GLOW_RADIUS, 0, Math.PI * 2);
         carCtx.fillStyle = colour + '4D';
         carCtx.fill();
 
-        // Pit indicator ring
         if (data.in_pit) {
           carCtx.beginPath();
           carCtx.arc(pos.x, pos.y, DOT_RADIUS + 2.5, 0, Math.PI * 2);
@@ -368,7 +280,6 @@ export default function TrackMap({
           carCtx.stroke();
         }
 
-        // Car dot
         carCtx.beginPath();
         carCtx.arc(pos.x, pos.y, isSelected ? DOT_RADIUS + 1 : DOT_RADIUS, 0, Math.PI * 2);
         carCtx.fillStyle = colour;
@@ -385,27 +296,84 @@ export default function TrackMap({
 
       if (locationRef.current) {
         const selData = selNum != null ? drivers[selNum] : null;
+        let nextText;
         if (selData) {
           const turnText =
             selData.turn == null ? '—' : selData.turn === 'Straight' ? 'Straight' : `Turn ${selData.turn}`;
-          locationRef.current.textContent = `${selData.abbreviation} · ${turnText}${selData.in_pit ? ' (PIT)' : ''}`;
+          nextText = `${selData.abbreviation} · ${turnText}${selData.in_pit ? ' (PIT)' : ''}`;
         } else {
-          const trackName = sessionMetaRef.current?.track || 'Circuit Map';
-          locationRef.current.textContent = `${trackName} · Click a car to inspect`;
+          const tName = sessionMetaRef.current?.track || 'Circuit Map';
+          nextText = `${tName} · Click a car to inspect`;
+        }
+        if (nextText !== lastLocTextRef.current) {
+          lastLocTextRef.current = nextText;
+          locationRef.current.textContent = nextText;
+        }
+      }
+    }
+
+    redrawTrackRef.current = drawStaticTrack;
+    redrawCarsRef.current = drawCars;
+
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      cssW = wrapper.clientWidth;
+      cssH = wrapper.clientHeight;
+      if (cssW === 0 || cssH === 0) return;
+
+      trackCanvas.width = cssW * dpr;
+      trackCanvas.height = cssH * dpr;
+      trackCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      carCanvas.width = cssW * dpr;
+      carCanvas.height = cssH * dpr;
+      carCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      recomputeMapping();
+      drawStaticTrack();
+      drawCars();
+    }
+
+    function handleClick(e) {
+      const rect = carCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      const drivers = driversRef.current;
+      let closestDriver = null;
+      let closestDistPx = Infinity;
+
+      for (const [dnum, data] of Object.entries(drivers)) {
+        if (!data) continue;
+        const driverNum = parseInt(dnum, 10);
+        const screenPt = toScreen(data);
+        const dx = screenPt.x - sx;
+        const dy = screenPt.y - sy;
+        const distPx = Math.sqrt(dx * dx + dy * dy);
+        if (distPx <= CLICK_THRESHOLD_PX && distPx < closestDistPx) {
+          closestDistPx = distPx;
+          closestDriver = driverNum;
         }
       }
 
-      rafRef.current = requestAnimationFrame(draw);
+      if (closestDriver !== null && selectRef.current) {
+        selectRef.current(closestDriver);
+      }
     }
 
-    rafRef.current = requestAnimationFrame(draw);
+    resizeCanvas();
+    const ro = new ResizeObserver(() => resizeCanvas());
+    ro.observe(wrapper);
+    carCanvas.addEventListener('click', handleClick);
+
+    const unsubscribe = subscribeRender ? subscribeRender(drawCars) : () => {};
 
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      unsubscribe();
       ro.disconnect();
       carCanvas.removeEventListener('click', handleClick);
     };
-  }, [driversRef, sessionMetaRef, trackPathsRef]);
+  }, [driversRef, sessionMetaRef, subscribeRender, trackPathsRef]);
 
   return (
     <div className="track-map-panel">
