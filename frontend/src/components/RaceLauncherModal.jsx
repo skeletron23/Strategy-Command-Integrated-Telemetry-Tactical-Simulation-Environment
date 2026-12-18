@@ -13,6 +13,8 @@ export default function RaceLauncherModal({
 }) {
   const [sourceTab, setSourceTab] = useState(backendConnected ? 'fastf1' : 'demo');
   const [cachedSessions, setCachedSessions] = useState([]);
+  const [fastf1Enabled, setFastf1Enabled] = useState(true);
+  const [replayFile, setReplayFile] = useState(null);
   const [scheduleEvents, setScheduleEvents] = useState([]);
   const [year, setYear] = useState(2024);
   const [track, setTrack] = useState('British Grand Prix');
@@ -28,29 +30,53 @@ export default function RaceLauncherModal({
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState(null);
 
+  const selectionRef = React.useRef({ year, track, sessionType });
+  useEffect(() => {
+    selectionRef.current = { year, track, sessionType };
+  }, [year, track, sessionType]);
+
   useEffect(() => {
     if (!isOpen) return;
     setSourceTab(backendConnected ? 'fastf1' : 'demo');
   }, [isOpen, backendConnected]);
 
-  // Load cached sessions once when modal opens and backend is available
+  // Load cached/cloud sessions once when modal opens and backend is available
   useEffect(() => {
     if (!isOpen || !API_BASE_URL || !backendConnected) return;
     fetch(`${API_BASE_URL}/api/sessions/cached`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.sessions) setCachedSessions(data.sessions);
+        if (!data) return;
+        const list = data.sessions || [];
+        setCachedSessions(list);
+        const f1On = data.fastf1_enabled !== false;
+        setFastf1Enabled(f1On);
+        if (list.length > 0) {
+          const cur = selectionRef.current;
+          const match = list.find(
+            (s) => s.year === cur.year && s.track === cur.track && s.session === cur.sessionType
+          ) || list[0];
+          setYear(match.year);
+          setTrack(match.track);
+          setSessionType(match.session);
+          setReplayFile(match.file || null);
+        }
       })
       .catch(() => {});
   }, [isOpen, backendConnected]);
 
-  // Load event schedule whenever year changes in FastF1 tab
+  // Load event schedule whenever year changes in FastF1 tab (only when FastF1 is enabled)
   useEffect(() => {
-    if (!isOpen || sourceTab !== 'fastf1' || !API_BASE_URL || !backendConnected) return;
+    if (!isOpen || sourceTab !== 'fastf1' || !fastf1Enabled || !API_BASE_URL || !backendConnected) return;
     setError(null);
     fetch(`${API_BASE_URL}/api/sessions/schedule?year=${year}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Schedule unavailable'))))
       .then((data) => {
+        if (data?.fastf1_enabled === false) {
+          setFastf1Enabled(false);
+          setScheduleEvents([]);
+          return;
+        }
         const evs = data?.events || [];
         setScheduleEvents(evs);
         if (evs.length > 0 && !evs.some((e) => e.track === track)) {
@@ -62,14 +88,15 @@ export default function RaceLauncherModal({
         setScheduleEvents([]);
         setError(err.message);
       });
-  }, [isOpen, sourceTab, year, backendConnected, track]);
+  }, [isOpen, sourceTab, year, backendConnected, fastf1Enabled, track]);
 
-  const fetchRoster = useCallback(async (yr, trk, sess) => {
+  const fetchRoster = useCallback(async (yr, trk, sess, file = null) => {
     if (!API_BASE_URL || !backendConnected) return;
     setLoadingRoster(true);
     setError(null);
     try {
       const params = new URLSearchParams({ year: String(yr), track: trk, session: sess });
+      if (file) params.set('file', file);
       const res = await fetch(`${API_BASE_URL}/api/sessions/drivers?${params}`);
       if (!res.ok) {
         const msg = await res.text();
@@ -77,6 +104,7 @@ export default function RaceLauncherModal({
       }
       const data = await res.json();
       setRoster(data.drivers || []);
+      if (data.file) setReplayFile(data.file);
       setSelectedDrivers('all');
     } catch (err) {
       setRoster([]);
@@ -86,7 +114,7 @@ export default function RaceLauncherModal({
     }
   }, [backendConnected]);
 
-  // Populate demo roster when in Demo tab
+  // Populate roster when tab or selected race changes
   useEffect(() => {
     if (!isOpen) return;
     if (sourceTab === 'demo') {
@@ -94,9 +122,9 @@ export default function RaceLauncherModal({
       setSelectedDrivers('all');
       setError(null);
     } else if (sourceTab === 'fastf1' && backendConnected) {
-      fetchRoster(year, track, sessionType);
+      fetchRoster(year, track, sessionType, replayFile);
     }
-  }, [isOpen, sourceTab, backendConnected, year, track, sessionType, fetchRoster]);
+  }, [isOpen, sourceTab, backendConnected, year, track, sessionType, replayFile, fetchRoster]);
 
   if (!isOpen) return null;
 
@@ -104,11 +132,13 @@ export default function RaceLauncherModal({
     setYear(cs.year);
     setTrack(cs.track);
     setSessionType(cs.session);
-    fetchRoster(cs.year, cs.track, cs.session);
+    setReplayFile(cs.file || null);
+    fetchRoster(cs.year, cs.track, cs.session, cs.file || null);
   }
 
   function handleSelectEvent(newTrack) {
     setTrack(newTrack);
+    setReplayFile(null);
     const ev = scheduleEvents.find((e) => e.track === newTrack);
     if (ev?.sessions) {
       setAvailableSessions(ev.sessions);
@@ -154,13 +184,14 @@ export default function RaceLauncherModal({
       }
 
       await onStartBackend({
-        source: sourceTab,
+        source: sourceTab === 'openf1' ? 'openf1' : (replayFile ? 'compact' : 'fastf1'),
         year: Number(year),
         track,
         session: sessionType,
         drivers: selectedDrivers,
         speed: Number(speed),
         start_lap: Number(startLap) || 1,
+        replay_file: replayFile,
       });
       onClose();
     } catch (err) {
@@ -213,9 +244,11 @@ export default function RaceLauncherModal({
         <div className="launcher-modal__body">
           {sourceTab === 'fastf1' && (
             <>
+              <div className="launcher-label">
+                {fastf1Enabled ? 'Instant Cached Sessions' : 'Available Race Replays'}
+              </div>
               {cachedSessions.length > 0 && (
                 <div className="launcher-section">
-                  <div className="launcher-label">Instant Cached Sessions</div>
                   <div className="cached-chips">
                     {cachedSessions.map((cs) => {
                       const active = cs.year === year && cs.track === track && cs.session === sessionType;
@@ -235,45 +268,47 @@ export default function RaceLauncherModal({
                 </div>
               )}
 
-              <div className="launcher-grid-3">
-                <label className="launcher-field">
-                  <span className="launcher-label">Season</span>
-                  <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
-                    {YEARS.map((y) => (
-                      <option key={y} value={y}>{y}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="launcher-field">
-                  <span className="launcher-label">Grand Prix</span>
-                  {scheduleEvents.length > 0 ? (
-                    <select value={track} onChange={(e) => handleSelectEvent(e.target.value)}>
-                      {scheduleEvents.map((ev) => (
-                        <option key={ev.round} value={ev.track}>
-                          R{ev.round}: {ev.track}
-                        </option>
+              {fastf1Enabled && (
+                <div className="launcher-grid-3">
+                  <label className="launcher-field">
+                    <span className="launcher-label">Season</span>
+                    <select value={year} onChange={(e) => { setReplayFile(null); setYear(Number(e.target.value)); }}>
+                      {YEARS.map((y) => (
+                        <option key={y} value={y}>{y}</option>
                       ))}
                     </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={track}
-                      onChange={(e) => setTrack(e.target.value)}
-                      placeholder="e.g. Silverstone"
-                    />
-                  )}
-                </label>
+                  </label>
 
-                <label className="launcher-field">
-                  <span className="launcher-label">Session</span>
-                  <select value={sessionType} onChange={(e) => setSessionType(e.target.value)}>
-                    {availableSessions.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                  <label className="launcher-field">
+                    <span className="launcher-label">Grand Prix</span>
+                    {scheduleEvents.length > 0 ? (
+                      <select value={track} onChange={(e) => handleSelectEvent(e.target.value)}>
+                        {scheduleEvents.map((ev) => (
+                          <option key={ev.round} value={ev.track}>
+                            R{ev.round}: {ev.track}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={track}
+                        onChange={(e) => { setReplayFile(null); setTrack(e.target.value); }}
+                        placeholder="e.g. Silverstone"
+                      />
+                    )}
+                  </label>
+
+                  <label className="launcher-field">
+                    <span className="launcher-label">Session</span>
+                    <select value={sessionType} onChange={(e) => { setReplayFile(null); setSessionType(e.target.value); }}>
+                      {availableSessions.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
             </>
           )}
 
