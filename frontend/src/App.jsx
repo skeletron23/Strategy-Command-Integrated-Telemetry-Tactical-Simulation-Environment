@@ -1,49 +1,103 @@
-import React from 'react';
+import React, { useState } from 'react';
 import useTelemetry from './hooks/useTelemetry';
-import useInference from './hooks/useInference';
 import StatusBar from './components/StatusBar';
 import TelemetryPanel from './components/TelemetryPanel';
 import TrackMap from './components/TrackMap';
-import StintProjection from './components/StintProjection';
+import PlaybackBar from './components/PlaybackBar';
+import TimingTower from './components/TimingTower';
 import LapTimingTable from './components/LapTimingTable';
+import RaceLauncherModal from './components/RaceLauncherModal';
 
 export default function App() {
   const {
     driversRef,
     trackPathsRef,
+    sessionMetaRef,
+    sessionVersion,
     selectedDriver,
     selectDriver,
-    connected: telemetryConnected,
+    connected,
+    mode,
+    sessionInfo,
+    trackStatus,
+    streamState,
+    standings,
     lapTimes,
     lap,
+    startBackendStream,
+    startDemoMode,
+    stopStream,
+    togglePause,
+    setPlaybackSpeed,
+    seekLap,
   } = useTelemetry();
 
-  const { prediction, connected: inferenceConnected } = useInference(lap);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+
+  const activeDriverObj =
+    standings.find((s) => s.driver === selectedDriver) || standings[0] || null;
 
   return (
     <div className="dashboard">
       <StatusBar
-        telemetryConnected={telemetryConnected}
-        inferenceConnected={inferenceConnected}
+        connected={connected}
+        mode={mode}
+        sessionInfo={sessionInfo}
+        trackStatus={trackStatus}
+        streamState={streamState}
         lap={lap}
+        onOpenLauncher={() => setLauncherOpen(true)}
       />
 
       <TelemetryPanel
         driversRef={driversRef}
         selectedDriver={selectedDriver}
+        sessionMetaRef={sessionMetaRef}
       />
 
-      <TrackMap
-        driversRef={driversRef}
-        trackPathsRef={trackPathsRef}
-        selectedDriver={selectedDriver}
-        selectDriver={selectDriver}
-      />
+      <div className="center-stage">
+        <TrackMap
+          driversRef={driversRef}
+          trackPathsRef={trackPathsRef}
+          sessionMetaRef={sessionMetaRef}
+          sessionVersion={sessionVersion}
+          trackName={sessionInfo?.track}
+          selectedDriver={selectedDriver}
+          selectDriver={selectDriver}
+          mode={mode}
+          trackStatus={trackStatus}
+        />
+
+        <PlaybackBar
+          mode={mode}
+          streamState={streamState}
+          sessionInfo={sessionInfo}
+          onTogglePause={togglePause}
+          onSetSpeed={setPlaybackSpeed}
+          onSeekLap={seekLap}
+          onStop={stopStream}
+        />
+      </div>
 
       <div className="strategy-panel">
-        <StintProjection prediction={prediction} />
-        <LapTimingTable lapTimes={lapTimes} />
+        <TimingTower
+          standings={standings}
+          selectedDriver={selectedDriver}
+          selectDriver={selectDriver}
+        />
+        <LapTimingTable
+          lapTimes={lapTimes}
+          driverLabel={activeDriverObj?.abbreviation}
+        />
       </div>
+
+      <RaceLauncherModal
+        isOpen={launcherOpen}
+        onClose={() => setLauncherOpen(false)}
+        backendConnected={connected}
+        onStartBackend={startBackendStream}
+        onStartDemo={startDemoMode}
+      />
     </div>
   );
 }

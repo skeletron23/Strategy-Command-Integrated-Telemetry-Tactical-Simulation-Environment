@@ -1,397 +1,396 @@
 import React, { useRef, useEffect } from 'react';
 
-// ── Color constants matching the CSS design system ──
-const COLORS = {
-  bgCard: 'rgba(17, 24, 32, 0.7)',
-  borderSubtle: 'rgba(255, 255, 255, 0.06)',
-  borderActive: 'rgba(0, 212, 255, 0.2)',
-  textPrimary: '#f0f2f5',
-  textSecondary: '#8b949e',
-  textMuted: '#484f58',
-  f1Red: '#e10600',
-  cyan: '#00d4ff',
-  green: '#00e676',
-  amber: '#ff8c00',
-};
-
-const FONT_MONO = '"JetBrains Mono", "Fira Code", monospace';
-
-// ── Smooth interpolation factor (higher = snappier, lower = smoother) ──
-const LERP_SPEED = 12; // units per second — gives ~3-frame smooth catch-up at 60fps
+const LERP_SPEED = 12;
+const TRACE_LEN = 120; // ~6 seconds at 20Hz or ~12s at 10Hz
 
 function lerp(current, target, dt) {
   const t = 1 - Math.exp(-LERP_SPEED * dt);
   return current + (target - current) * t;
 }
 
-export default function TelemetryPanel({ driversRef, selectedDriver }) {
-  const canvasRef = useRef(null);
-  const wrapperRef = useRef(null);
+export default function TelemetryPanel({ driversRef, selectedDriver, sessionMetaRef }) {
   const rafRef = useRef(null);
   const selectedRef = useRef(selectedDriver);
-  selectedRef.current = selectedDriver; // keep in sync for the rAF closure
+  const prevDriverRef = useRef(selectedDriver);
+
+  // DOM refs updated directly in rAF (zero React re-renders)
+  const emptyRef = useRef(null);
+  const contentRef = useRef(null);
+  const headerBadgeRef = useRef(null);
+  const headerMetaRef = useRef(null);
+  const speedTextRef = useRef(null);
+  const speedArcRef = useRef(null);
+  const drsRef = useRef(null);
+  const rpmTextRef = useRef(null);
+  const rpmBarRef = useRef(null);
+  const gearTextRef = useRef(null);
+  const gearDotsRef = useRef([]);
+  const throttleTextRef = useRef(null);
+  const throttleBarRef = useRef(null);
+  const brakeTextRef = useRef(null);
+  const brakeBarRef = useRef(null);
+  const gForceTextRef = useRef(null);
+  const traceCanvasRef = useRef(null);
+
+  const traceBufferRef = useRef([]);
+  const displayRef = useRef({
+    speed: 0,
+    rpm: 0,
+    gear: 0,
+    throttle: 0,
+    brake: 0,
+    gForce: 0,
+  });
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const wrapper = wrapperRef.current;
-    if (!canvas || !wrapper) return;
-
-    const ctx = canvas.getContext('2d');
-
-    // ── Sizing: only update when container actually resizes ──
-    let cssW = 0;
-    let cssH = 0;
-
-    function resizeCanvas() {
-      const dpr = window.devicePixelRatio || 1;
-      cssW = wrapper.clientWidth;
-      cssH = wrapper.clientHeight;
-      if (cssW === 0 || cssH === 0) return;
-      canvas.width = cssW * dpr;
-      canvas.height = cssH * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    selectedRef.current = selectedDriver;
+    // Snap values and reset sparkline trace when switching driver
+    if (prevDriverRef.current !== selectedDriver) {
+      prevDriverRef.current = selectedDriver;
+      traceBufferRef.current = [];
+      const data = selectedDriver != null ? driversRef.current?.[selectedDriver] : null;
+      if (data) {
+        displayRef.current = {
+          speed: data.speed || 0,
+          rpm: data.rpm || 0,
+          gear: data.gear || 0,
+          throttle: data.throttle || 0,
+          brake: data.brake || 0,
+          gForce: data.g_force || 0,
+        };
+      }
     }
+  }, [selectedDriver, driversRef]);
 
-    resizeCanvas();
-    const ro = new ResizeObserver(() => resizeCanvas());
-    ro.observe(wrapper);
-
-    // ── Smoothed display values (interpolated towards target) ──
-    const display = {
-      speed: 0,
-      rpm: 0,
-      gear: 0,
-      throttle: 0,
-      brake: 0,
-      gForce: 0,
-    };
-
+  useEffect(() => {
     let lastTime = performance.now();
+    let traceSampleTick = 0;
 
-    function draw(now) {
-      if (cssW === 0 || cssH === 0) {
-        rafRef.current = requestAnimationFrame(draw);
-        return;
+    function drawTrace(buffer) {
+      const canvas = traceCanvasRef.current;
+      if (!canvas) return;
+      const parent = canvas.parentElement;
+      if (!parent || parent.clientWidth === 0) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const w = parent.clientWidth;
+      const h = 76;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
       }
 
-      // ── Delta time for frame-rate-independent interpolation ──
-      const dt = Math.min((now - lastTime) / 1000, 0.1); // cap at 100ms to avoid jumps
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle mid-grid
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.lineWidth = 1;
+      for (const yRatio of [0.25, 0.5, 0.75]) {
+        const gy = h * yRatio;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
+      }
+
+      if (buffer.length < 2) return;
+
+      const plotLine = (selector, color, maxVal) => {
+        ctx.beginPath();
+        for (let i = 0; i < buffer.length; i++) {
+          const x = (i / (TRACE_LEN - 1)) * w;
+          const v = Math.max(0, Math.min(1, selector(buffer[i]) / maxVal));
+          const y = h - 4 - v * (h - 8);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      };
+
+      plotLine((p) => p.speed, '#00d4ff', 360);
+      plotLine((p) => p.throttle, '#00e676', 100);
+      plotLine((p) => p.brake, '#e10600', 100);
+    }
+
+    function tick(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      // ── Read target values from selected driver ──
-      const data = selectedRef.current != null ? driversRef.current?.[selectedRef.current] : null;
-      const targetSpeed = data?.speed || 0;
-      const targetRpm = data?.rpm || 0;
-      const targetGear = data?.gear || 0;
-      const targetThrottle = data?.throttle || 0;
-      const targetBrake = data?.brake || 0;
-      const targetGForce = data?.g_force || 0;
-
-      // ── Smoothly interpolate display values ──
-      display.speed = lerp(display.speed, targetSpeed, dt);
-      display.rpm = lerp(display.rpm, targetRpm, dt);
-      display.throttle = lerp(display.throttle, targetThrottle, dt);
-      display.brake = lerp(display.brake, targetBrake, dt);
-      display.gForce = lerp(display.gForce, targetGForce, dt);
-      // Gear snaps — no lerp (discrete value)
-      display.gear = targetGear;
-
-      // ── Rounded values for text rendering ──
-      const speed = Math.round(display.speed);
-      const rpm = Math.round(display.rpm);
-      const gear = display.gear;
-      const throttle = Math.round(display.throttle);
-      const brake = Math.round(display.brake);
-      const gForce = display.gForce;
-
-      // ── Clear and draw ──
-      ctx.clearRect(0, 0, cssW, cssH);
+      const sel = selectedRef.current;
+      const data = sel != null ? driversRef.current?.[sel] : null;
 
       if (!data) {
-        // No driver selected — show placeholder
-        ctx.fillStyle = COLORS.textMuted;
-        ctx.font = `13px ${FONT_MONO}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('CLICK A DRIVER ON', cssW / 2, cssH / 2 - 8);
-        ctx.fillText('THE TRACK MAP', cssW / 2, cssH / 2 + 10);
-        rafRef.current = requestAnimationFrame(draw);
+        if (emptyRef.current) emptyRef.current.style.display = 'flex';
+        if (contentRef.current) contentRef.current.style.display = 'none';
+        rafRef.current = requestAnimationFrame(tick);
         return;
       }
 
-      const w = cssW;
-      const h = cssH;
+      if (emptyRef.current) emptyRef.current.style.display = 'none';
+      if (contentRef.current) contentRef.current.style.display = 'flex';
 
-      // ── Layout: vertical stack of cards ──
-      const cardPadX = 12;
-      const cardGap = 8;
-      const cardW = w - cardPadX * 2;
-      const cardPadInner = 14;
-      const headerH = 22;
-      const cardRadius = 16;
+      const d = displayRef.current;
+      d.speed = lerp(d.speed, data.speed || 0, dt);
+      d.rpm = lerp(d.rpm, data.rpm || 0, dt);
+      d.throttle = lerp(d.throttle, data.throttle || 0, dt);
+      d.brake = lerp(d.brake, data.brake || 0, dt);
+      d.gForce = lerp(d.gForce, data.g_force || 0, dt);
+      d.gear = data.gear || 0;
 
-      let y = 12; // top padding matching .telemetry-panel padding
-
-      // ===== DRIVER HEADER =====
-      const driverAbbrev = data.abbreviation || `D${selectedRef.current}`;
-      const driverColour = data.colour || '#00d4ff';
-      ctx.fillStyle = driverColour;
-      ctx.font = `700 14px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(driverAbbrev, cardPadX + cardPadInner, y);
-      y += 26;
-
-      // ===== SPEED CARD =====
-      const speedCardH = 110;
-      drawCardBg(ctx, cardPadX, y, cardW, speedCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'SPEED', '🏎️');
-
-      // Speed ring
-      const ringCx = cardPadX + cardPadInner + 36;
-      const ringCy = y + headerH + cardPadInner + 32;
-      const ringR = 28;
-      const maxSpeed = 370;
-      const speedPct = Math.min(1, display.speed / maxSpeed);
-
-      let speedColor = COLORS.green;
-      if (speedPct > 0.75) speedColor = COLORS.f1Red;
-      else if (speedPct > 0.55) speedColor = COLORS.amber;
-      else if (speedPct > 0.3) speedColor = COLORS.cyan;
-
-      // Ring background (270° arc)
-      ctx.beginPath();
-      const startAngle = (135 * Math.PI) / 180;
-      const endAngle = startAngle + (270 * Math.PI) / 180;
-      ctx.arc(ringCx, ringCy, ringR, startAngle, endAngle);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      // Ring fill
-      const fillEnd = startAngle + (270 * Math.PI / 180) * speedPct;
-      ctx.beginPath();
-      ctx.arc(ringCx, ringCy, ringR, startAngle, fillEnd);
-      ctx.strokeStyle = speedColor;
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      // Speed value in center of ring
-      ctx.fillStyle = COLORS.textPrimary;
-      ctx.font = `700 18px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(speed), ringCx, ringCy);
-
-      // km/h label
-      ctx.fillStyle = COLORS.textSecondary;
-      ctx.font = `12px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('km/h', ringCx + ringR + 16, ringCy);
-
-      y += speedCardH + cardGap;
-
-      // ===== RPM CARD =====
-      const rpmCardH = 86;
-      drawCardBg(ctx, cardPadX, y, cardW, rpmCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'RPM', '⚡');
-
-      // RPM value
-      ctx.fillStyle = COLORS.textPrimary;
-      ctx.font = `700 32px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rpm.toLocaleString(), cardPadX + cardPadInner, y + headerH + cardPadInner + 2);
-
-      // RPM bar
-      const maxRPM = 15000;
-      const rpmPct = Math.min(1, display.rpm / maxRPM);
-      const barW = cardW - cardPadInner * 2;
-      const barY = y + rpmCardH - cardPadInner - 4;
-      drawBar(ctx, cardPadX + cardPadInner, barY, barW, 4, rpmPct,
-        rpmPct > 0.85 ? ['#ff8c00', '#e10600'] :
-        rpmPct > 0.70 ? ['#00d4ff', '#ff8c00'] :
-        ['#00d4ff', '#00e676']
-      );
-
-      y += rpmCardH + cardGap;
-
-      // ===== GEAR CARD =====
-      const gearCardH = 86;
-      drawCardBg(ctx, cardPadX, y, cardW, gearCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'GEAR', '⚙️');
-
-      // Gear number with gradient text effect
-      const gearStr = gear === 0 ? 'N' : String(gear);
-      ctx.fillStyle = COLORS.cyan;
-      ctx.font = `800 48px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(gearStr, cardPadX + cardPadInner, y + headerH + cardPadInner - 6);
-
-      // Gear dots
-      const maxGear = 8;
-      const dotX = cardPadX + cardPadInner + 50;
-      const dotStartY = y + headerH + cardPadInner + 2;
-      for (let i = 0; i < maxGear; i++) {
-        const dy = dotStartY + i * 9;
-        ctx.beginPath();
-        ctx.arc(dotX, dy, 3, 0, Math.PI * 2);
-        if (i < gear) {
-          ctx.fillStyle = COLORS.cyan;
-          ctx.shadowColor = 'rgba(0, 212, 255, 0.3)';
-          ctx.shadowBlur = 6;
-        } else {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-          ctx.shadowColor = 'transparent';
-          ctx.shadowBlur = 0;
-        }
-        ctx.fill();
+      // Driver header
+      const rosterDriver = sessionMetaRef.current?.drivers?.find((r) => r.driver === sel);
+      if (headerBadgeRef.current) {
+        headerBadgeRef.current.textContent = `#${sel} ${data.abbreviation || ''}`;
+        headerBadgeRef.current.style.color = data.colour || '#00d4ff';
       }
-      ctx.shadowBlur = 0;
+      if (headerMetaRef.current) {
+        const turnTxt = data.turn === 'Straight' ? 'STR' : `T${data.turn}`;
+        const teamTxt = rosterDriver?.team ? `${rosterDriver.team} · ` : '';
+        headerMetaRef.current.textContent = `${teamTxt}L${data.lap || 1} · ${turnTxt}`;
+      }
 
-      y += gearCardH + cardGap;
+      // Speed ring (270 deg arc, r=28 => circumference = 175.93, 270deg = 131.95)
+      const speedVal = Math.round(d.speed);
+      const speedPct = Math.min(1, d.speed / 370);
+      if (speedTextRef.current) speedTextRef.current.textContent = String(speedVal);
+      if (speedArcRef.current) {
+        const arcLen = 131.95;
+        speedArcRef.current.style.strokeDashoffset = String(arcLen * (1 - speedPct));
+        speedArcRef.current.style.stroke =
+          speedPct > 0.75 ? '#e10600' : speedPct > 0.55 ? '#ff8c00' : speedPct > 0.3 ? '#00d4ff' : '#00e676';
+      }
 
-      // ===== THROTTLE CARD =====
-      const throttleCardH = 86;
-      drawCardBg(ctx, cardPadX, y, cardW, throttleCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'THROTTLE', '🟢');
+      // DRS badge
+      if (drsRef.current) {
+        const drsVal = data.drs || 0;
+        if (drsVal >= 2) {
+          drsRef.current.textContent = 'DRS OPEN';
+          drsRef.current.className = 'drs-badge drs-badge--active';
+        } else if (drsVal === 1) {
+          drsRef.current.textContent = 'DRS AVAIL';
+          drsRef.current.className = 'drs-badge drs-badge--avail';
+        } else {
+          drsRef.current.textContent = 'DRS OFF';
+          drsRef.current.className = 'drs-badge drs-badge--off';
+        }
+      }
 
-      // Throttle value
-      ctx.fillStyle = COLORS.textPrimary;
-      ctx.font = `700 32px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(throttle), cardPadX + cardPadInner, y + headerH + cardPadInner + 2);
-      const throttleNumW = ctx.measureText(String(throttle)).width;
-      ctx.fillStyle = COLORS.textSecondary;
-      ctx.font = `14px ${FONT_MONO}`;
-      ctx.fillText('%', cardPadX + cardPadInner + throttleNumW + 4, y + headerH + cardPadInner + 12);
+      // RPM
+      const rpmVal = Math.round(d.rpm);
+      const rpmPct = Math.min(100, Math.max(0, (d.rpm / 15000) * 100));
+      if (rpmTextRef.current) rpmTextRef.current.textContent = rpmVal.toLocaleString();
+      if (rpmBarRef.current) {
+        rpmBarRef.current.style.width = `${rpmPct}%`;
+        rpmBarRef.current.style.background =
+          rpmPct > 85
+            ? 'linear-gradient(90deg, #ff8c00, #e10600)'
+            : rpmPct > 70
+              ? 'linear-gradient(90deg, #00d4ff, #ff8c00)'
+              : 'linear-gradient(90deg, #00d4ff, #00e676)';
+      }
 
-      // Throttle bar
-      const tBarY = y + throttleCardH - cardPadInner - 4;
-      drawBar(ctx, cardPadX + cardPadInner, tBarY, barW, 4, display.throttle / 100, ['#00e676', '#00d4ff']);
+      // Gear
+      if (gearTextRef.current) {
+        gearTextRef.current.textContent = d.gear === 0 ? 'N' : String(d.gear);
+      }
+      gearDotsRef.current.forEach((dot, idx) => {
+        if (!dot) return;
+        if (idx < d.gear) dot.classList.add('gear-dot--active');
+        else dot.classList.remove('gear-dot--active');
+      });
 
-      y += throttleCardH + cardGap;
+      // Throttle & Brake
+      const thrVal = Math.round(d.throttle);
+      if (throttleTextRef.current) throttleTextRef.current.textContent = String(thrVal);
+      if (throttleBarRef.current) throttleBarRef.current.style.width = `${Math.min(100, Math.max(0, thrVal))}%`;
 
-      // ===== BRAKE CARD =====
-      const brakeCardH = 86;
-      drawCardBg(ctx, cardPadX, y, cardW, brakeCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'BRAKE', '🔴');
+      const brkVal = Math.round(d.brake);
+      if (brakeTextRef.current) {
+        brakeTextRef.current.textContent = String(brkVal);
+        brakeTextRef.current.style.color = brkVal > 0 ? '#e10600' : '#f0f2f5';
+      }
+      if (brakeBarRef.current) brakeBarRef.current.style.width = `${Math.min(100, Math.max(0, brkVal))}%`;
 
-      // Brake value
-      ctx.fillStyle = brake > 0 ? COLORS.f1Red : COLORS.textPrimary;
-      ctx.font = `700 32px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(brake), cardPadX + cardPadInner, y + headerH + cardPadInner + 2);
-      const brakeNumW = ctx.measureText(String(brake)).width;
-      ctx.fillStyle = COLORS.textSecondary;
-      ctx.font = `14px ${FONT_MONO}`;
-      ctx.fillText('%', cardPadX + cardPadInner + brakeNumW + 4, y + headerH + cardPadInner + 12);
+      // G-Force
+      if (gForceTextRef.current) {
+        const gf = d.gForce;
+        gForceTextRef.current.textContent = `${gf > 0 ? '+' : ''}${gf.toFixed(2)}`;
+        gForceTextRef.current.className = `telem-card__value gforce-value ${
+          gf > 0.3 ? 'gforce-positive' : gf < -0.3 ? 'gforce-negative' : 'gforce-neutral'
+        }`;
+      }
 
-      // Brake bar
-      const bBarY = y + brakeCardH - cardPadInner - 4;
-      drawBar(ctx, cardPadX + cardPadInner, bBarY, barW, 4, display.brake / 100, ['#ff8c00', '#e10600']);
+      // Sample sparkline every ~3 frames (~20 Hz)
+      traceSampleTick += 1;
+      if (traceSampleTick % 3 === 0) {
+        traceBufferRef.current.push({
+          speed: data.speed || 0,
+          throttle: data.throttle || 0,
+          brake: data.brake || 0,
+        });
+        if (traceBufferRef.current.length > TRACE_LEN) {
+          traceBufferRef.current.shift();
+        }
+        drawTrace(traceBufferRef.current);
+      }
 
-      y += brakeCardH + cardGap;
-
-      // ===== G-FORCE CARD =====
-      const gForceCardH = 76;
-      drawCardBg(ctx, cardPadX, y, cardW, gForceCardH, cardRadius);
-      drawCardHeader(ctx, cardPadX + cardPadInner, y + cardPadInner, cardW - cardPadInner * 2, 'G-FORCE', '💫');
-
-      // G-Force value
-      let gColor = COLORS.textPrimary;
-      if (gForce > 0.3) gColor = COLORS.green;
-      else if (gForce < -0.3) gColor = COLORS.f1Red;
-
-      ctx.fillStyle = gColor;
-      ctx.font = `700 32px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      const gStr = (gForce > 0 ? '+' : '') + gForce.toFixed(2);
-      ctx.fillText(gStr, cardPadX + cardPadInner, y + headerH + cardPadInner + 2);
-      const gNumW = ctx.measureText(gStr).width;
-      ctx.fillStyle = COLORS.textSecondary;
-      ctx.font = `14px ${FONT_MONO}`;
-      ctx.fillText('G', cardPadX + cardPadInner + gNumW + 4, y + headerH + cardPadInner + 12);
-
-      rafRef.current = requestAnimationFrame(draw);
+      rafRef.current = requestAnimationFrame(tick);
     }
 
-    rafRef.current = requestAnimationFrame(draw);
+    rafRef.current = requestAnimationFrame(tick);
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      ro.disconnect();
     };
-  }, []); // Empty deps — telemetryRef is stable
+  }, [driversRef, sessionMetaRef]);
 
   return (
-    <div className="telemetry-panel" ref={wrapperRef} style={{ position: 'relative' }}>
-      <canvas ref={canvasRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }} />
+    <div className="telemetry-panel">
+      <div ref={emptyRef} className="telemetry-empty">
+        <div>CLICK A DRIVER ON THE TRACK MAP OR TIMING TOWER</div>
+      </div>
+
+      <div ref={contentRef} className="telemetry-stack" style={{ display: 'none' }}>
+        <div className="telem-driver-header glass-panel-active">
+          <span ref={headerBadgeRef} className="telem-driver-header__name">—</span>
+          <span ref={headerMetaRef} className="telem-driver-header__meta">—</span>
+        </div>
+
+        <div className="telem-card glass-panel">
+          <div className="telem-card__header">
+            <span className="telem-card__label">SPEED</span>
+            <span ref={drsRef} className="drs-badge drs-badge--off">DRS OFF</span>
+          </div>
+          <div className="speed-ring-container">
+            <div className="speed-ring">
+              <svg width="72" height="72" viewBox="0 0 72 72">
+                <circle
+                  className="speed-ring__bg"
+                  cx="36"
+                  cy="36"
+                  r="28"
+                  strokeDasharray="131.95 175.93"
+                />
+                <circle
+                  ref={speedArcRef}
+                  className="speed-ring__fill"
+                  cx="36"
+                  cy="36"
+                  r="28"
+                  strokeDasharray="131.95 175.93"
+                  strokeDashoffset="131.95"
+                />
+              </svg>
+              <div ref={speedTextRef} className="speed-ring__value">0</div>
+            </div>
+            <div>
+              <span className="telem-card__unit">km/h</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="telem-row-2col">
+          <div className="telem-card glass-panel">
+            <div className="telem-card__header">
+              <span className="telem-card__label">GEAR</span>
+            </div>
+            <div className="gear-display">
+              <span ref={gearTextRef} className="gear-number">N</span>
+              <div className="gear-dots">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    ref={(el) => {
+                      gearDotsRef.current[idx] = el;
+                    }}
+                    className="gear-dot"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="telem-card glass-panel">
+            <div className="telem-card__header">
+              <span className="telem-card__label">LONG. G</span>
+            </div>
+            <div>
+              <span ref={gForceTextRef} className="telem-card__value gforce-value" style={{ fontSize: '26px' }}>
+                0.00
+              </span>
+              <span className="telem-card__unit">G</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="telem-card glass-panel">
+          <div className="telem-card__header">
+            <span className="telem-card__label">RPM</span>
+          </div>
+          <div className="telem-card__value" style={{ fontSize: '26px' }}>
+            <span ref={rpmTextRef}>0</span>
+          </div>
+          <div className="telem-card__bar-track">
+            <div ref={rpmBarRef} className="telem-card__bar-fill" style={{ width: '0%' }} />
+          </div>
+        </div>
+
+        <div className="telem-row-2col">
+          <div className="telem-card glass-panel">
+            <div className="telem-card__header">
+              <span className="telem-card__label">THROTTLE</span>
+            </div>
+            <div className="telem-card__value" style={{ fontSize: '24px' }}>
+              <span ref={throttleTextRef}>0</span>
+              <span className="telem-card__unit">%</span>
+            </div>
+            <div className="telem-card__bar-track">
+              <div
+                ref={throttleBarRef}
+                className="telem-card__bar-fill"
+                style={{ width: '0%', background: 'linear-gradient(90deg, #00e676, #00d4ff)' }}
+              />
+            </div>
+          </div>
+
+          <div className="telem-card glass-panel">
+            <div className="telem-card__header">
+              <span className="telem-card__label">BRAKE</span>
+            </div>
+            <div className="telem-card__value" style={{ fontSize: '24px' }}>
+              <span ref={brakeTextRef}>0</span>
+              <span className="telem-card__unit">%</span>
+            </div>
+            <div className="telem-card__bar-track">
+              <div
+                ref={brakeBarRef}
+                className="telem-card__bar-fill"
+                style={{ width: '0%', background: 'linear-gradient(90deg, #ff8c00, #e10600)' }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="telem-card glass-panel">
+          <div className="telem-card__header">
+            <span className="telem-card__label">LIVE TRACE</span>
+            <span className="trace-legend">
+              <span style={{ color: '#00d4ff' }}>SPD</span>
+              <span style={{ color: '#00e676' }}>THR</span>
+              <span style={{ color: '#e10600' }}>BRK</span>
+            </span>
+          </div>
+          <div className="trace-canvas-box">
+            <canvas ref={traceCanvasRef} />
+          </div>
+        </div>
+      </div>
     </div>
   );
-}
-
-// ── Helper: draw a rounded-rect glass card background ──
-function drawCardBg(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-
-  ctx.fillStyle = COLORS.bgCard;
-  ctx.fill();
-  ctx.strokeStyle = COLORS.borderSubtle;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-}
-
-// ── Helper: draw a card header (LABEL + emoji icon) ──
-function drawCardHeader(ctx, x, y, w, label, icon) {
-  ctx.fillStyle = COLORS.textMuted;
-  ctx.font = `10px ${FONT_MONO}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.letterSpacing = '2px';
-  ctx.fillText(label, x, y);
-
-  ctx.font = '14px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(icon, x + w, y);
-  ctx.letterSpacing = '0px';
-}
-
-// ── Helper: draw a horizontal progress bar with gradient ──
-function drawBar(ctx, x, y, w, h, pct, colorStops) {
-  // Track
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, h / 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-  ctx.fill();
-
-  // Fill
-  if (pct > 0) {
-    const fillW = Math.max(h, w * pct); // min width = bar height for rounded caps
-    const grad = ctx.createLinearGradient(x, 0, x + fillW, 0);
-    colorStops.forEach((color, i) => {
-      grad.addColorStop(i / (colorStops.length - 1), color);
-    });
-
-    ctx.beginPath();
-    ctx.roundRect(x, y, fillW, h, h / 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-  }
 }

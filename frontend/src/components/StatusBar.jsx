@@ -1,32 +1,77 @@
 import React from 'react';
 
-export default function StatusBar({ telemetryConnected, inferenceConnected, lap }) {
+const FLAG_STYLES = {
+  GREEN: { label: 'GREEN FLAG', cls: 'flag-green' },
+  YELLOW: { label: 'YELLOW FLAG', cls: 'flag-yellow' },
+  SC: { label: 'SAFETY CAR', cls: 'flag-sc' },
+  VSC: { label: 'VSC', cls: 'flag-sc' },
+  VSC_ENDING: { label: 'VSC ENDING', cls: 'flag-yellow' },
+  RED: { label: 'RED FLAG', cls: 'flag-red' },
+};
+
+export default function StatusBar({
+  connected,
+  mode,
+  sessionInfo,
+  trackStatus,
+  streamState,
+  lap,
+  onOpenLauncher,
+}) {
+  const flag = FLAG_STYLES[trackStatus?.label || 'GREEN'] || FLAG_STYLES.GREEN;
+
+  let modeLabel = 'DEMO MODE';
+  let dotCls = 'status-dot--demo';
+  if (mode === 'live') {
+    modeLabel = 'OPENF1 LIVE';
+    dotCls = 'status-dot--online';
+  } else if (mode === 'replay') {
+    modeLabel = streamState?.state === 'paused' ? 'REPLAY PAUSED' : 'FASTF1 REPLAY';
+    dotCls = 'status-dot--online';
+  } else if (mode === 'loading') {
+    modeLabel = 'LOADING SESSION…';
+    dotCls = 'status-dot--loading';
+  } else if (mode === 'idle' && connected) {
+    modeLabel = 'BACKEND READY';
+    dotCls = 'status-dot--online';
+  }
+
+  const totalLaps = sessionInfo?.total_laps;
+
   return (
     <div className="status-bar">
       <div className="status-bar__brand">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
           <rect x="2" y="2" width="24" height="24" rx="4" stroke="#e10600" strokeWidth="2" fill="none" />
           <path d="M8 8h12v4H8zM8 16h8v4H8z" fill="#e10600" opacity="0.8" />
           <circle cx="21" cy="20" r="3" fill="#00d4ff" opacity="0.9" />
         </svg>
-        <span className="status-bar__title">S.C.I.T.T.S.E. Command Center</span>
-        <span className="status-bar__version">v3.0</span>
+        <span className="status-bar__title">S.C.I.T.T.S.E.</span>
+        <span className="status-bar__event">
+          {sessionInfo?.year ? `${sessionInfo.year} ` : ''}
+          {sessionInfo?.track || 'Telemetry Command'}
+        </span>
       </div>
 
       <div className="status-bar__indicators">
+        <span className={`flag-pill ${flag.cls}`}>{flag.label}</span>
+
         <div className="status-indicator">
-          <span className={`status-dot ${telemetryConnected ? 'status-dot--online' : 'status-dot--offline'}`} />
-          <span>{telemetryConnected ? 'TELEMETRY LIVE' : 'TELEMETRY DEMO'}</span>
-        </div>
-        <div className="status-indicator">
-          <span className={`status-dot ${inferenceConnected ? 'status-dot--online' : 'status-dot--offline'}`} />
-          <span>{inferenceConnected ? 'ML ONLINE' : 'ML DEMO'}</span>
+          <span className={`status-dot ${dotCls}`} />
+          <span>{modeLabel}</span>
         </div>
 
         <div className="status-bar__lap">
           <span>LAP</span>
-          <span className="status-bar__lap-num">{lap || '—'}</span>
+          <span className="status-bar__lap-num">
+            {lap || '—'}
+            {totalLaps ? <span className="status-bar__lap-total">/{totalLaps}</span> : null}
+          </span>
         </div>
+
+        <button type="button" className="launch-btn" onClick={onOpenLauncher}>
+          ⚙ Select / Start Race
+        </button>
       </div>
     </div>
   );

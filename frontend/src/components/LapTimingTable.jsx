@@ -1,9 +1,15 @@
 import React, { useRef, useEffect } from 'react';
 
-export default function LapTimingTable({ lapTimes }) {
+function formatLapTime(sec) {
+  if (sec == null) return '—';
+  const mins = Math.floor(sec / 60);
+  const rem = sec - mins * 60;
+  return mins > 0 ? `${mins}:${rem.toFixed(3).padStart(6, '0')}` : `${rem.toFixed(3)}s`;
+}
+
+export default function LapTimingTable({ lapTimes, driverLabel }) {
   const bodyRef = useRef(null);
 
-  // Auto-scroll to latest lap
   useEffect(() => {
     if (bodyRef.current) {
       bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
@@ -12,36 +18,27 @@ export default function LapTimingTable({ lapTimes }) {
 
   if (!lapTimes || lapTimes.length === 0) {
     return (
-      <div className="lap-table glass-panel animate-fade-in" style={{ animationDelay: '0.4s' }}>
-        <div className="lap-table__title">🏁 Lap Timing</div>
-        <div style={{
-          fontFamily: 'var(--font-mono)',
-          fontSize: '12px',
-          color: 'var(--text-muted)',
-          padding: '20px 0',
-          textAlign: 'center'
-        }}>
-          Waiting for lap data…
+      <div className="lap-table glass-panel animate-fade-in">
+        <div className="lap-table__title">
+          🏁 Lap History {driverLabel ? `· ${driverLabel}` : ''}
         </div>
+        <div className="timing-tower__empty">Waiting for completed laps…</div>
       </div>
     );
   }
 
-  // Calculate deltas
   const rows = lapTimes.map((entry, idx) => {
-    let delta = null;
-    if (idx > 0) {
-      delta = entry.time - lapTimes[idx - 1].time;
-    }
+    const delta = idx > 0 ? entry.time - lapTimes[idx - 1].time : null;
     return { ...entry, delta };
   });
 
-  // Find fastest lap for highlighting
   const fastestTime = Math.min(...lapTimes.map((l) => l.time));
 
   return (
-    <div className="lap-table glass-panel animate-fade-in" style={{ animationDelay: '0.4s' }}>
-      <div className="lap-table__title">🏁 Lap Timing</div>
+    <div className="lap-table glass-panel animate-fade-in">
+      <div className="lap-table__title">
+        🏁 Lap History {driverLabel ? `· ${driverLabel}` : ''}
+      </div>
 
       <div className="lap-table__header">
         <span>LAP</span>
@@ -69,13 +66,13 @@ export default function LapTimingTable({ lapTimes }) {
 
           return (
             <div
-              key={row.lap}
+              key={`${driverLabel || 'drv'}-${row.lap}`}
               className="lap-table__row"
               style={isFastest ? { background: 'rgba(179, 136, 255, 0.08)' } : undefined}
             >
-              <span className="lap-table__lap-num">{row.lap}</span>
+              <span className="lap-table__lap-num">L{row.lap}</span>
               <span className="lap-table__time" style={isFastest ? { color: '#b388ff' } : undefined}>
-                {row.time.toFixed(3)}
+                {formatLapTime(row.time)}
               </span>
               <span className={`lap-table__delta ${deltaCls}`}>{deltaText}</span>
             </div>
