@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { decode as msgpackDecode } from '@msgpack/msgpack';
 import { API_BASE_URL, TELEMETRY_WS_URL, HAS_BACKEND } from '../config';
 
 const RECONNECT_MS = 3000;
@@ -620,36 +619,31 @@ export default function useTelemetry() {
         };
 
         ws.onmessage = (event) => {
-          const decode = (raw) => {
-            if (raw instanceof ArrayBuffer) return msgpackDecode(raw);
-            if (raw instanceof Blob) return raw.arrayBuffer().then((buf) => msgpackDecode(buf));
-            if (typeof raw === 'string') return JSON.parse(raw);
-            return null;
-          };
-
-          const handle = (data) => {
-            if (!data) return;
-            if (handleControlEnvelope(data)) {
-              // If backend is idle on initial connect, run demo smoothly until user starts a race
-              if (data.type === 'stream_state' && data.state === 'idle' && !demoStateRef.current.active && Object.keys(driversRef.current).length === 0) {
-                startDemoMode('all', 1.0);
-              }
-              return;
-            }
-            if (demoStateRef.current.active) {
-              stopDemoTimer();
-              resetSessionState();
-              setMode('replay');
-            }
-            processTelemetryFrame(data);
-          };
-
-          const result = decode(event.data);
-          if (result instanceof Promise) {
-            result.then(handle).catch(() => {});
-          } else {
-            handle(result);
+          if (typeof event.data !== 'string') return;
+          let data;
+          try {
+            data = JSON.parse(event.data);
+          } catch {
+            return;
           }
+          if (!data) return;
+          if (handleControlEnvelope(data)) {
+            if (
+              data.type === 'stream_state' &&
+              data.state === 'idle' &&
+              !demoStateRef.current.active &&
+              Object.keys(driversRef.current).length === 0
+            ) {
+              startDemoMode('all', 1.0);
+            }
+            return;
+          }
+          if (demoStateRef.current.active) {
+            stopDemoTimer();
+            resetSessionState();
+            setMode('replay');
+          }
+          processTelemetryFrame(data);
         };
 
         ws.onclose = () => {
