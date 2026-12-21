@@ -5,6 +5,7 @@
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 const rawWsUrl = (import.meta.env.VITE_TELEMETRY_WS_URL || '').trim();
+const rawPitWallWsUrl = (import.meta.env.VITE_PITWALL_WS_URL || '').trim();
 
 const isLocalHost =
   typeof window !== 'undefined' &&
@@ -14,11 +15,12 @@ const isLocalHost =
 
 export const API_BASE_URL = rawApiBase || (isLocalHost ? 'http://127.0.0.1:8000' : '');
 
-function deriveWsUrl(httpBase) {
+function deriveWsUrl(httpBase, path) {
   if (!httpBase) return '';
   const wsBase = httpBase.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
-  return `${wsBase}/ws/telemetry`;
+  return `${wsBase}${path}`;
 }
 
-export const TELEMETRY_WS_URL = rawWsUrl || deriveWsUrl(API_BASE_URL);
-export const HAS_BACKEND = Boolean(API_BASE_URL || TELEMETRY_WS_URL);
+export const TELEMETRY_WS_URL = rawWsUrl || deriveWsUrl(API_BASE_URL, '/ws/telemetry');
+export const PITWALL_WS_URL = rawPitWallWsUrl || deriveWsUrl(API_BASE_URL, '/ws/pitwall');
+export const HAS_BACKEND = Boolean(API_BASE_URL || TELEMETRY_WS_URL || PITWALL_WS_URL);

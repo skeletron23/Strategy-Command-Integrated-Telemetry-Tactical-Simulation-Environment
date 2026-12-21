@@ -17,6 +17,9 @@ export default function StatusBar({
   streamState,
   lap,
   onOpenLauncher,
+  activePlan,
+  pitwallConnected,
+  hasBackend,
 }) {
   const flag = FLAG_STYLES[trackStatus?.label || 'GREEN'] || FLAG_STYLES.GREEN;
 
@@ -55,6 +58,19 @@ export default function StatusBar({
 
       <div className="status-bar__indicators">
         <span className={`flag-pill ${flag.cls}`}>{flag.label}</span>
+
+        {activePlan && (
+          <span className="plan-pill" title="Active Pit Wall Strategy Plan">
+            {activePlan}
+          </span>
+        )}
+
+        {hasBackend && (
+          <div className="status-indicator" title="AI Pit Wall WebSocket">
+            <span className={`status-dot ${pitwallConnected ? 'status-dot--online' : 'status-dot--loading'}`} />
+            <span>PIT WALL</span>
+          </div>
+        )}
 
         <div className="status-indicator">
           <span className={`status-dot ${dotCls}`} />

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import useTelemetry from './hooks/useTelemetry';
+import usePitWall from './hooks/usePitWall';
 import StatusBar from './components/StatusBar';
 import TelemetryPanel from './components/TelemetryPanel';
 import TrackMap from './components/TrackMap';
 import PlaybackBar from './components/PlaybackBar';
 import TimingTower from './components/TimingTower';
 import LapTimingTable from './components/LapTimingTable';
+import PitWallPanel from './components/PitWallPanel';
 import RaceLauncherModal from './components/RaceLauncherModal';
 
 export default function App() {
@@ -25,6 +27,7 @@ export default function App() {
     standings,
     lapTimes,
     lap,
+    activeReplayFile,
     startBackendStream,
     startDemoMode,
     stopStream,
@@ -32,6 +35,15 @@ export default function App() {
     setPlaybackSpeed,
     seekLap,
   } = useTelemetry();
+
+  const pitWall = usePitWall({
+    selectedDriver,
+    mode,
+    sessionInfo,
+    lap,
+    standings,
+    activeReplayFile,
+  });
 
   const [launcherOpen, setLauncherOpen] = useState(false);
 
@@ -48,6 +60,9 @@ export default function App() {
         streamState={streamState}
         lap={lap}
         onOpenLauncher={() => setLauncherOpen(true)}
+        activePlan={pitWall.activePlan}
+        pitwallConnected={pitWall.pitwallConnected}
+        hasBackend={pitWall.hasBackend}
       />
 
       <TelemetryPanel
@@ -71,6 +86,8 @@ export default function App() {
           selectDriver={selectDriver}
           mode={mode}
           trackStatus={trackStatus}
+          highlightedCorner={pitWall.highlightedCorner}
+          cornerDeltas={pitWall.cornerDeltas}
         />
 
         <PlaybackBar
@@ -89,10 +106,21 @@ export default function App() {
           standings={standings}
           selectedDriver={selectedDriver}
           selectDriver={selectDriver}
+          tyreAlerts={pitWall.tyreAlerts}
         />
         <LapTimingTable
           lapTimes={lapTimes}
           driverLabel={activeDriverObj?.abbreviation}
+        />
+      </div>
+
+      <div className="pitwall-column">
+        <PitWallPanel
+          pitWall={pitWall}
+          standings={standings}
+          sessionInfo={sessionInfo}
+          lap={lap}
+          activeReplayFile={activeReplayFile}
         />
       </div>
 

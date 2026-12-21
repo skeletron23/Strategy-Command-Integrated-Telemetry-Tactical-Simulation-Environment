@@ -16,6 +16,8 @@ export default function TrackMap({
   selectDriver,
   mode,
   trackStatus,
+  highlightedCorner = null,
+  cornerDeltas = null,
 }) {
   const trackCanvasRef = useRef(null);
   const carCanvasRef = useRef(null);
@@ -31,6 +33,8 @@ export default function TrackMap({
   const modeRef = useRef(mode);
   const statusRef = useRef(trackStatus);
   const flagsRef = useRef({ showCorners, showLabels, showTrail });
+  const highlightedCornerRef = useRef(highlightedCorner);
+  const cornerDeltasRef = useRef(cornerDeltas);
 
   const redrawTrackRef = useRef(() => {});
   const redrawCarsRef = useRef(() => {});
@@ -60,6 +64,12 @@ export default function TrackMap({
     redrawTrackRef.current();
     redrawCarsRef.current();
   }, [showCorners, showLabels, showTrail]);
+
+  useEffect(() => {
+    highlightedCornerRef.current = highlightedCorner;
+    cornerDeltasRef.current = cornerDeltas;
+    redrawTrackRef.current();
+  }, [highlightedCorner, cornerDeltas]);
 
   useEffect(() => {
     redrawTrackRef.current();
@@ -170,23 +180,68 @@ export default function TrackMap({
       }
 
       const corners = meta?.corners;
-      if (flagsRef.current.showCorners && Array.isArray(corners) && corners.length > 0) {
+      const deltasByCorner = new Map();
+      if (Array.isArray(cornerDeltasRef.current)) {
+        for (const item of cornerDeltasRef.current) {
+          if (item?.corner != null) deltasByCorner.set(Number(item.corner), item);
+        }
+      }
+      const activeHighlight = highlightedCornerRef.current;
+
+      if (Array.isArray(corners) && corners.length > 0) {
         trackCtx.font = '600 9px "JetBrains Mono", monospace';
         trackCtx.textAlign = 'center';
         trackCtx.textBaseline = 'middle';
         for (const c of corners) {
           if (c.x == null || c.y == null) continue;
-          const cp = toScreen(c);
-          trackCtx.beginPath();
-          trackCtx.arc(cp.x, cp.y, 7, 0, Math.PI * 2);
-          trackCtx.fillStyle = 'rgba(10, 14, 20, 0.85)';
-          trackCtx.fill();
-          trackCtx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-          trackCtx.lineWidth = 1;
-          trackCtx.stroke();
+          const cornerNum = Number(c.number);
+          const isHighlighted = activeHighlight != null && cornerNum === Number(activeHighlight);
+          const cDelta = deltasByCorner.get(cornerNum);
+          const isLoss = cDelta && cDelta.delta_s > 0.15;
 
-          trackCtx.fillStyle = '#8b949e';
-          trackCtx.fillText(String(c.number), cp.x, cp.y + 0.5);
+          if (!flagsRef.current.showCorners && !isHighlighted) continue;
+
+          const cp = toScreen(c);
+
+          if (isHighlighted) {
+            trackCtx.beginPath();
+            trackCtx.arc(cp.x, cp.y, 16, 0, Math.PI * 2);
+            trackCtx.fillStyle = 'rgba(255, 140, 0, 0.28)';
+            trackCtx.fill();
+
+            trackCtx.beginPath();
+            trackCtx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+            trackCtx.fillStyle = 'rgba(255, 82, 82, 0.9)';
+            trackCtx.fill();
+            trackCtx.strokeStyle = '#ffd43b';
+            trackCtx.lineWidth = 2;
+            trackCtx.stroke();
+
+            trackCtx.fillStyle = '#ffffff';
+            trackCtx.font = '700 9px "JetBrains Mono", monospace';
+            trackCtx.fillText(String(c.number), cp.x, cp.y + 0.5);
+
+            if (cDelta?.delta_s != null) {
+              const badgeText = `T${c.number} ${cDelta.delta_s >= 0 ? '+' : ''}${cDelta.delta_s.toFixed(2)}s`;
+              trackCtx.font = '700 10px "JetBrains Mono", monospace';
+              trackCtx.fillStyle = '#ffd43b';
+              trackCtx.textAlign = 'left';
+              trackCtx.fillText(badgeText, cp.x + 14, cp.y + 1);
+              trackCtx.textAlign = 'center';
+            }
+          } else {
+            trackCtx.beginPath();
+            trackCtx.arc(cp.x, cp.y, 7, 0, Math.PI * 2);
+            trackCtx.fillStyle = isLoss ? 'rgba(255, 140, 0, 0.24)' : 'rgba(10, 14, 20, 0.85)';
+            trackCtx.fill();
+            trackCtx.strokeStyle = isLoss ? 'rgba(255, 140, 0, 0.7)' : 'rgba(255, 255, 255, 0.16)';
+            trackCtx.lineWidth = 1;
+            trackCtx.stroke();
+
+            trackCtx.font = '600 9px "JetBrains Mono", monospace';
+            trackCtx.fillStyle = isLoss ? '#ffb74d' : '#8b949e';
+            trackCtx.fillText(String(c.number), cp.x, cp.y + 0.5);
+          }
         }
       }
     }

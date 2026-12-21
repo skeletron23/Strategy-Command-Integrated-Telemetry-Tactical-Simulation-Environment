@@ -3,6 +3,12 @@
   command = "npm run build"
   publish = "dist"
 
+# Required in Netlify Site Environment Variables for live Cloud Run backend + AI Pit Wall:
+#   VITE_API_BASE_URL      = "https://scittse-backend-60837534640.us-central1.run.app"
+# Optional explicit WebSocket overrides (auto-derived from VITE_API_BASE_URL when omitted):
+#   VITE_TELEMETRY_WS_URL  = "wss://scittse-backend-60837534640.us-central1.run.app/ws/telemetry"
+#   VITE_PITWALL_WS_URL    = "wss://scittse-backend-60837534640.us-central1.run.app/ws/pitwall"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

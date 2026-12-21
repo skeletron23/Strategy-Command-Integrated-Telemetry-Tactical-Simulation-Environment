@@ -223,6 +223,7 @@ export default function useTelemetry() {
   const [standings, setStandings] = useState([]);
   const [lapTimes, setLapTimes] = useState([]);
   const [lap, setLap] = useState(1);
+  const [activeReplayFile, setActiveReplayFile] = useState(null);
 
   // ── Internal mutable refs ──
   const wsRef = useRef(null);
@@ -252,6 +253,19 @@ export default function useTelemetry() {
 
   useEffect(() => {
     selectedDriverRef.current = selectedDriver;
+    if (
+      selectedDriver != null &&
+      API_BASE_URL &&
+      modeRef.current !== 'demo' &&
+      modeRef.current !== 'idle' &&
+      modeRef.current !== 'connecting'
+    ) {
+      fetch(`${API_BASE_URL}/api/pitwall/driver`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driver: selectedDriver }),
+      }).catch(() => {});
+    }
   }, [selectedDriver]);
 
   useEffect(() => {
@@ -526,6 +540,7 @@ export default function useTelemetry() {
     };
 
     resetSessionState(demoMeta);
+    setActiveReplayFile(null);
     setMode('demo');
     setStreamState({ state: 'running', speed, current_lap: 1, frame_count: 0, error: null });
     startDemoTimerLoop(activeList, speed);
@@ -583,6 +598,7 @@ export default function useTelemetry() {
     }
     if (!API_BASE_URL) return;
     await fetch(`${API_BASE_URL}/api/stream/stop`, { method: 'POST' });
+    setActiveReplayFile(null);
     setMode('idle');
   }, [stopDemoTimer]);
 
@@ -593,6 +609,7 @@ export default function useTelemetry() {
     }
     stopDemoTimer();
     resetSessionState();
+    setActiveReplayFile(payload.replay_file || null);
     setMode('loading');
     setStreamState({ state: 'loading', speed: payload.speed || 1.0, current_lap: payload.start_lap || 1, frame_count: 0, error: null });
     const res = await fetch(`${API_BASE_URL}/api/stream/start`, {
@@ -729,6 +746,7 @@ export default function useTelemetry() {
     standings,
     lapTimes,
     lap,
+    activeReplayFile,
     startBackendStream,
     startDemoMode,
     stopStream,
