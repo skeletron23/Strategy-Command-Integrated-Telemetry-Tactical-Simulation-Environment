@@ -23,8 +23,8 @@ export default function StatusBar({
 }) {
   const flag = FLAG_STYLES[trackStatus?.label || 'GREEN'] || FLAG_STYLES.GREEN;
 
-  let modeLabel = 'DEMO MODE';
-  let dotCls = 'status-dot--demo';
+  let modeLabel = 'NO RACE ACTIVE';
+  let dotCls = 'status-dot--idle';
   if (mode === 'live') {
     modeLabel = 'OPENF1 LIVE';
     dotCls = 'status-dot--online';
@@ -34,12 +34,19 @@ export default function StatusBar({
   } else if (mode === 'loading') {
     modeLabel = 'LOADING SESSION…';
     dotCls = 'status-dot--loading';
+  } else if (mode === 'connecting') {
+    modeLabel = 'CONNECTING…';
+    dotCls = 'status-dot--loading';
+  } else if (mode === 'offline' || !connected) {
+    modeLabel = 'BACKEND OFFLINE';
+    dotCls = 'status-dot--offline';
   } else if (mode === 'idle' && connected) {
-    modeLabel = 'BACKEND READY';
-    dotCls = 'status-dot--online';
+    modeLabel = 'SELECT A RACE';
+    dotCls = 'status-dot--idle';
   }
 
   const totalLaps = sessionInfo?.total_laps;
+  const needsRaceSelection = mode === 'idle' || mode === 'connecting' || mode === 'offline';
 
   return (
     <div className="status-bar">
@@ -85,7 +92,11 @@ export default function StatusBar({
           </span>
         </div>
 
-        <button type="button" className="launch-btn" onClick={onOpenLauncher}>
+        <button
+          type="button"
+          className={`launch-btn ${needsRaceSelection ? 'is-attention' : ''}`}
+          onClick={onOpenLauncher}
+        >
           ⚙ Select / Start Race
         </button>
       </div>

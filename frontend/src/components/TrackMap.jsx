@@ -18,6 +18,7 @@ export default function TrackMap({
   trackStatus,
   highlightedCorner = null,
   cornerDeltas = null,
+  onOpenLauncher,
 }) {
   const trackCanvasRef = useRef(null);
   const carCanvasRef = useRef(null);
@@ -262,15 +263,13 @@ export default function TrackMap({
       carCtx.clearRect(0, 0, cssW, cssH);
 
       if (!hasDrivers) {
-        carCtx.fillStyle = '#8b949e';
-        carCtx.font = '13px "JetBrains Mono", monospace';
-        carCtx.textAlign = 'center';
-        carCtx.textBaseline = 'middle';
-        const msg =
-          modeRef.current === 'loading'
-            ? 'LOADING SESSION TELEMETRY…'
-            : 'AWAITING TRACK TELEMETRY…';
-        carCtx.fillText(msg, cssW / 2, cssH / 2);
+        if (modeRef.current === 'loading') {
+          carCtx.fillStyle = '#8b949e';
+          carCtx.font = '13px "JetBrains Mono", monospace';
+          carCtx.textAlign = 'center';
+          carCtx.textBaseline = 'middle';
+          carCtx.fillText('LOADING SESSION TELEMETRY…', cssW / 2, cssH / 2);
+        }
         return;
       }
 
@@ -430,6 +429,8 @@ export default function TrackMap({
     };
   }, [driversRef, sessionMetaRef, subscribeRender, trackPathsRef]);
 
+  const showIdleOverlay = mode !== 'replay' && mode !== 'live' && mode !== 'loading';
+
   return (
     <div className="track-map-panel">
       <div className="track-map-toolbar">
@@ -464,10 +465,33 @@ export default function TrackMap({
       <div className="track-map-canvas-wrapper" ref={wrapperRef}>
         <canvas ref={trackCanvasRef} />
         <canvas ref={carCanvasRef} style={{ cursor: 'pointer' }} />
+
+        {showIdleOverlay && (
+          <div className="track-map-idle-overlay">
+            <div className="track-map-idle-card glass-panel-active">
+              <div className="track-map-idle-card__eyebrow">RACE CONTROL STANDBY</div>
+              <h3 className="track-map-idle-card__title">No Race Session Streaming</h3>
+              <p className="track-map-idle-card__desc">
+                {mode === 'offline'
+                  ? 'Backend gateway is offline or unconfigured. Connect a backend to stream telemetry.'
+                  : 'Select a Grand Prix replay or live OpenF1 session to begin 20 Hz telemetry and AI Pit Wall radio.'}
+              </p>
+              {onOpenLauncher && (
+                <button
+                  type="button"
+                  className="ctrl-btn ctrl-btn--primary"
+                  onClick={onOpenLauncher}
+                >
+                  ▶ Select / Start Race
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <span className="track-map-panel__location" ref={locationRef}>
-        Click a car to inspect
+        {showIdleOverlay ? 'Standby · Select a race to start streaming' : 'Click a car to inspect'}
       </span>
     </div>
   );

@@ -192,9 +192,14 @@ body {
   animation: dot-pulse 2s ease-in-out infinite;
 }
 
-.status-dot--demo {
+.status-dot--idle {
   background: var(--cyan);
   color: var(--cyan);
+}
+
+.status-dot--offline {
+  background: var(--f1-red);
+  color: var(--f1-red);
 }
 
 .status-dot--loading {
@@ -267,6 +272,11 @@ body {
 
 .launch-btn:hover {
   background: rgba(225, 6, 0, 0.35);
+  border-color: var(--f1-red);
+}
+
+.launch-btn.is-attention {
+  box-shadow: 0 0 14px rgba(225, 6, 0, 0.38);
   border-color: var(--f1-red);
 }
 
@@ -639,6 +649,54 @@ body {
   pointer-events: none;
 }
 
+.track-map-idle-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: none;
+}
+
+.track-map-idle-card {
+  pointer-events: auto;
+  max-width: 380px;
+  padding: 20px 22px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.track-map-idle-card__eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: var(--cyan);
+}
+
+.track-map-idle-card__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.track-map-idle-card__desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.playback-bar__idle-text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 /* Playback Bar */
 .playback-bar {
   display: flex;
@@ -966,6 +1024,17 @@ body {
   font-size: 12px;
   color: var(--text-secondary);
   margin-top: 2px;
+}
+
+.launcher-prompt-banner {
+  margin: 12px 20px 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 212, 255, 0.12);
+  border: 1px solid rgba(0, 212, 255, 0.4);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .modal-close-btn {

@@ -1,17 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE_URL } from '../config';
-import { DEMO_DRIVERS } from '../hooks/useTelemetry';
 
-const YEARS = [2026, 2025, 2024, 2023, 2022, 2021];
+const YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020];
 
 export default function RaceLauncherModal({
   isOpen,
   onClose,
   backendConnected,
   onStartBackend,
-  onStartDemo,
+  promptBanner = null,
 }) {
-  const [sourceTab, setSourceTab] = useState(backendConnected ? 'fastf1' : 'demo');
+  const [sourceTab, setSourceTab] = useState('fastf1');
   const [cachedSessions, setCachedSessions] = useState([]);
   const [fastf1Enabled, setFastf1Enabled] = useState(true);
   const [replayFile, setReplayFile] = useState(null);
@@ -35,10 +34,15 @@ export default function RaceLauncherModal({
     selectionRef.current = { year, track, sessionType };
   }, [year, track, sessionType]);
 
+  // Close on Escape key
   useEffect(() => {
     if (!isOpen) return;
-    setSourceTab(backendConnected ? 'fastf1' : 'demo');
-  }, [isOpen, backendConnected]);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   // Load cached/cloud sessions once when modal opens and backend is available
   useEffect(() => {
@@ -116,14 +120,12 @@ export default function RaceLauncherModal({
 
   // Populate roster when tab or selected race changes
   useEffect(() => {
-    if (!isOpen) return;
-    if (sourceTab === 'demo') {
-      setRoster(DEMO_DRIVERS);
-      setSelectedDrivers('all');
-      setError(null);
-    } else if (sourceTab === 'fastf1' && backendConnected) {
-      fetchRoster(year, track, sessionType, replayFile);
+    if (!isOpen || sourceTab !== 'fastf1') return;
+    if (!backendConnected) {
+      setRoster([]);
+      return;
     }
+    fetchRoster(year, track, sessionType, replayFile);
   }, [isOpen, sourceTab, backendConnected, year, track, sessionType, replayFile, fetchRoster]);
 
   if (!isOpen) return null;
@@ -150,7 +152,6 @@ export default function RaceLauncherModal({
 
   function toggleDriver(driverNum) {
     if (selectedDrivers === 'all') {
-      // Switching from "all" to single deselection
       const allIds = roster.map((d) => d.driver).filter((id) => id !== driverNum);
       setSelectedDrivers(allIds);
       return;
@@ -173,14 +174,8 @@ export default function RaceLauncherModal({
     setLaunching(true);
     setError(null);
     try {
-      if (sourceTab === 'demo') {
-        onStartDemo(selectedDrivers, speed);
-        onClose();
-        return;
-      }
-
       if (!backendConnected) {
-        throw new Error('Backend gateway is not connected.');
+        throw new Error('Backend gateway is not connected yet.');
       }
 
       await onStartBackend({
@@ -208,21 +203,26 @@ export default function RaceLauncherModal({
           <div>
             <h2>Race Control &amp; Stream Launcher</h2>
             <p className="launcher-modal__sub">
-              Select telemetry source, Grand Prix session, and grid drivers before starting the stream.
+              Select a Grand Prix session and grid drivers to begin streaming telemetry.
             </p>
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose}>✕</button>
         </div>
+
+        {promptBanner && (
+          <div className="launcher-prompt-banner">
+            {promptBanner}
+          </div>
+        )}
 
         {/* Source Tabs */}
         <div className="launcher-tabs">
           <button
             type="button"
             className={`launcher-tab ${sourceTab === 'fastf1' ? 'is-active' : ''}`}
-            disabled={!backendConnected}
             onClick={() => setSourceTab('fastf1')}
           >
-            FastF1 Historical Replay {!backendConnected ? '(Backend Offline)' : ''}
+            FastF1 Historical Replay {!backendConnected ? '(Connecting…)' : ''}
           </button>
           <button
             type="button"
@@ -232,17 +232,16 @@ export default function RaceLauncherModal({
           >
             OpenF1 Live Feed
           </button>
-          <button
-            type="button"
-            className={`launcher-tab ${sourceTab === 'demo' ? 'is-active' : ''}`}
-            onClick={() => setSourceTab('demo')}
-          >
-            Standalone Demo (Silverstone)
-          </button>
         </div>
 
         <div className="launcher-modal__body">
-          {sourceTab === 'fastf1' && (
+          {!backendConnected && (
+            <div className="launcher-notice">
+              Connecting to telemetry backend… Available Grand Prix sessions will appear as soon as the gateway responds.
+            </div>
+          )}
+
+          {sourceTab === 'fastf1' && backendConnected && (
             <>
               <div className="launcher-label">
                 {fastf1Enabled ? 'Instant Cached Sessions' : 'Available Race Replays'}
@@ -319,15 +318,8 @@ export default function RaceLauncherModal({
             </div>
           )}
 
-          {sourceTab === 'demo' && (
-            <div className="launcher-notice">
-              Runs completely in-browser with no backend required — ideal for previewing on Netlify.
-              Choose which drivers and speed to simulate around Silverstone.
-            </div>
-          )}
-
           {/* Playback Options */}
-          {sourceTab !== 'openf1' && (
+          {sourceTab !== 'openf1' && backendConnected && (
             <div className="launcher-grid-2">
               <label className="launcher-field">
                 <span className="launcher-label">Initial Speed</span>
@@ -340,23 +332,21 @@ export default function RaceLauncherModal({
                 </select>
               </label>
 
-              {sourceTab === 'fastf1' && (
-                <label className="launcher-field">
-                  <span className="launcher-label">Start From Lap</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="80"
-                    value={startLap}
-                    onChange={(e) => setStartLap(Number(e.target.value))}
-                  />
-                </label>
-              )}
+              <label className="launcher-field">
+                <span className="launcher-label">Start From Lap</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="80"
+                  value={startLap}
+                  onChange={(e) => setStartLap(Number(e.target.value))}
+                />
+              </label>
             </div>
           )}
 
           {/* Driver Grid Selector */}
-          {sourceTab !== 'openf1' && (
+          {sourceTab !== 'openf1' && backendConnected && (
             <div className="launcher-section">
               <div className="launcher-drivers-bar">
                 <span className="launcher-label" style={{ marginBottom: 0 }}>
@@ -412,7 +402,7 @@ export default function RaceLauncherModal({
           <button
             type="button"
             className="ctrl-btn ctrl-btn--primary"
-            disabled={launching || (sourceTab !== 'openf1' && selectedCount === 0)}
+            disabled={!backendConnected || launching || (sourceTab !== 'openf1' && selectedCount === 0)}
             onClick={handleLaunch}
           >
             {launching ? 'Starting Stream…' : '▶ Launch Race Stream'}

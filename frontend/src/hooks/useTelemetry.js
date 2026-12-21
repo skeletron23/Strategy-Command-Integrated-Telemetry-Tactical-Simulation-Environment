@@ -5,195 +5,11 @@ const RECONNECT_MS = 3000;
 const TRAIL_MAX = 220;
 const STANDINGS_INTERVAL_MS = 250;
 
-// ─── Silverstone GP Circuit (approximated normalized coordinates) ───
-const SILVERSTONE_WAYPOINTS = [
-  [0.52, 0.18, 310, 8, 'Straight'], [0.50, 0.17, 315, 8, 'Straight'],
-  [0.48, 0.16, 318, 8, 'Straight'], [0.46, 0.155, 310, 8, 'Straight'],
-  [0.44, 0.15, 290, 7, '1'], [0.42, 0.148, 250, 6, '1'],
-  [0.40, 0.15, 220, 5, '1'], [0.38, 0.155, 195, 4, '1'],
-  [0.36, 0.165, 180, 4, '2'], [0.34, 0.18, 170, 3, '2'],
-  [0.325, 0.195, 165, 3, '2'],
-  [0.31, 0.215, 175, 4, '3'], [0.30, 0.235, 190, 4, '3'],
-  [0.295, 0.26, 205, 5, 'Straight'], [0.29, 0.28, 220, 5, 'Straight'],
-  [0.285, 0.30, 240, 6, 'Straight'],
-  [0.28, 0.32, 230, 5, '4'], [0.275, 0.34, 195, 4, '4'],
-  [0.27, 0.36, 160, 3, '5'], [0.275, 0.38, 145, 3, '5'],
-  [0.285, 0.395, 140, 3, '5'],
-  [0.30, 0.41, 155, 4, '6'], [0.32, 0.42, 175, 4, '6'],
-  [0.34, 0.425, 200, 5, 'Straight'], [0.36, 0.43, 225, 5, 'Straight'],
-  [0.38, 0.44, 250, 6, 'Straight'], [0.40, 0.45, 270, 7, 'Straight'],
-  [0.42, 0.46, 285, 7, 'Straight'],
-  [0.44, 0.47, 270, 6, '7'], [0.46, 0.485, 230, 5, '7'],
-  [0.475, 0.50, 195, 4, '7'],
-  [0.49, 0.515, 170, 3, '8'], [0.50, 0.535, 150, 3, '8'],
-  [0.505, 0.555, 140, 3, '9'], [0.51, 0.575, 135, 3, '9'],
-  [0.52, 0.59, 140, 3, '9'],
-  [0.535, 0.60, 165, 4, 'Straight'], [0.55, 0.605, 195, 5, 'Straight'],
-  [0.57, 0.61, 225, 6, 'Straight'], [0.59, 0.605, 255, 6, 'Straight'],
-  [0.61, 0.595, 275, 7, 'Straight'], [0.63, 0.58, 290, 7, 'Straight'],
-  [0.65, 0.565, 300, 8, 'Straight'],
-  [0.67, 0.545, 290, 7, '10'], [0.685, 0.525, 275, 7, '10'],
-  [0.695, 0.505, 265, 6, '10'],
-  [0.70, 0.48, 280, 7, 'Straight'], [0.705, 0.46, 290, 7, 'Straight'],
-  [0.71, 0.44, 265, 6, '11'], [0.72, 0.42, 235, 5, '11'],
-  [0.735, 0.405, 210, 5, '12'], [0.745, 0.39, 225, 5, '12'],
-  [0.755, 0.375, 245, 6, '13'], [0.76, 0.355, 220, 5, '13'],
-  [0.765, 0.335, 235, 5, '14'], [0.77, 0.315, 250, 6, '14'],
-  [0.775, 0.295, 270, 7, '15'], [0.775, 0.275, 285, 7, '15'],
-  [0.77, 0.255, 295, 7, 'Straight'], [0.765, 0.235, 310, 8, 'Straight'],
-  [0.755, 0.22, 318, 8, 'Straight'], [0.74, 0.21, 322, 8, 'Straight'],
-  [0.72, 0.205, 325, 8, 'Straight'], [0.70, 0.20, 328, 8, 'Straight'],
-  [0.68, 0.195, 330, 8, 'Straight'], [0.66, 0.19, 332, 8, 'Straight'],
-  [0.64, 0.185, 320, 8, '16'], [0.62, 0.18, 290, 7, '16'],
-  [0.605, 0.175, 260, 6, '16'],
-  [0.59, 0.17, 230, 5, '17'], [0.58, 0.165, 195, 4, '17'],
-  [0.57, 0.16, 160, 3, '17'], [0.565, 0.155, 140, 3, '18'],
-  [0.56, 0.16, 130, 3, '18'], [0.555, 0.165, 135, 3, '18'],
-  [0.55, 0.17, 155, 4, 'Straight'], [0.54, 0.175, 200, 5, 'Straight'],
-  [0.53, 0.178, 260, 6, 'Straight'], [0.52, 0.18, 295, 7, 'Straight'],
-];
-
-export const DEMO_DRIVERS = [
-  { driver: 1, abbreviation: 'VER', full_name: 'Max Verstappen', team: 'Red Bull Racing', colour: '#3671c6', compound: 'MEDIUM' },
-  { driver: 4, abbreviation: 'NOR', full_name: 'Lando Norris', team: 'McLaren', colour: '#ff8700', compound: 'MEDIUM' },
-  { driver: 81, abbreviation: 'PIA', full_name: 'Oscar Piastri', team: 'McLaren', colour: '#ff8700', compound: 'MEDIUM' },
-  { driver: 16, abbreviation: 'LEC', full_name: 'Charles Leclerc', team: 'Ferrari', colour: '#e8002d', compound: 'SOFT' },
-  { driver: 44, abbreviation: 'HAM', full_name: 'Lewis Hamilton', team: 'Mercedes', colour: '#27f4d2', compound: 'MEDIUM' },
-  { driver: 63, abbreviation: 'RUS', full_name: 'George Russell', team: 'Mercedes', colour: '#27f4d2', compound: 'MEDIUM' },
-  { driver: 55, abbreviation: 'SAI', full_name: 'Carlos Sainz', team: 'Ferrari', colour: '#e8002d', compound: 'SOFT' },
-  { driver: 11, abbreviation: 'PER', full_name: 'Sergio Perez', team: 'Red Bull Racing', colour: '#3671c6', compound: 'HARD' },
-  { driver: 14, abbreviation: 'ALO', full_name: 'Fernando Alonso', team: 'Aston Martin', colour: '#229971', compound: 'MEDIUM' },
-  { driver: 18, abbreviation: 'STR', full_name: 'Lance Stroll', team: 'Aston Martin', colour: '#229971', compound: 'MEDIUM' },
-  { driver: 10, abbreviation: 'GAS', full_name: 'Pierre Gasly', team: 'Alpine', colour: '#0993cc', compound: 'SOFT' },
-  { driver: 31, abbreviation: 'OCO', full_name: 'Esteban Ocon', team: 'Alpine', colour: '#0993cc', compound: 'HARD' },
-  { driver: 23, abbreviation: 'ALB', full_name: 'Alexander Albon', team: 'Williams', colour: '#00a3e0', compound: 'MEDIUM' },
-  { driver: 2, abbreviation: 'SAR', full_name: 'Logan Sargeant', team: 'Williams', colour: '#00a3e0', compound: 'HARD' },
-  { driver: 22, abbreviation: 'TSU', full_name: 'Yuki Tsunoda', team: 'Racing Bulls', colour: '#6692ff', compound: 'SOFT' },
-  { driver: 3, abbreviation: 'RIC', full_name: 'Daniel Ricciardo', team: 'Racing Bulls', colour: '#6692ff', compound: 'MEDIUM' },
-  { driver: 27, abbreviation: 'HUL', full_name: 'Nico Hulkenberg', team: 'Haas F1 Team', colour: '#b6babd', compound: 'MEDIUM' },
-  { driver: 20, abbreviation: 'MAG', full_name: 'Kevin Magnussen', team: 'Haas F1 Team', colour: '#b6babd', compound: 'HARD' },
-  { driver: 77, abbreviation: 'BOT', full_name: 'Valtteri Bottas', team: 'Kick Sauber', colour: '#52e252', compound: 'HARD' },
-  { driver: 24, abbreviation: 'ZHO', full_name: 'Zhou Guanyu', team: 'Kick Sauber', colour: '#52e252', compound: 'SOFT' },
-];
-
-function interpolateWaypoints(waypoints, totalPoints) {
-  const result = [];
-  const n = waypoints.length;
-  for (let i = 0; i < totalPoints; i++) {
-    const t = (i / totalPoints) * n;
-    const idx = Math.floor(t) % n;
-    const next = (idx + 1) % n;
-    const frac = t - Math.floor(t);
-    const [x1, y1, s1, g1, turn1] = waypoints[idx];
-    const [x2, y2, s2, g2] = waypoints[next];
-    result.push({
-      x: x1 + (x2 - x1) * frac,
-      y: y1 + (y2 - y1) * frac,
-      speed: Math.round(s1 + (s2 - s1) * frac),
-      gear: frac < 0.5 ? g1 : g2,
-      turn: turn1,
-    });
-  }
-  return result;
-}
-
-const DEMO_FRAMES_PER_LAP = 600;
-const DEMO_LAP = interpolateWaypoints(SILVERSTONE_WAYPOINTS, DEMO_FRAMES_PER_LAP);
-const DEMO_LAP_DURATION_S = 90;
-const DEMO_UPDATE_INTERVAL_MS = 50;
-
-const DEMO_OUTLINE = SILVERSTONE_WAYPOINTS.map(([x, y]) => ({ x, y }));
-const DEMO_CORNERS = (() => {
-  const seen = new Set();
-  const list = [];
-  SILVERSTONE_WAYPOINTS.forEach(([x, y, , , turn], idx) => {
-    if (turn !== 'Straight' && !seen.has(turn)) {
-      seen.add(turn);
-      list.push({
-        number: parseInt(turn, 10),
-        x,
-        y,
-        distance: Math.round((idx / SILVERSTONE_WAYPOINTS.length) * 5891),
-      });
-    }
-  });
-  return list;
-})();
-
-function generateDemoFrame(driverMeta, rankIndex, totalSelected, elapsedSeconds) {
-  // Spread cars roughly 1.8s apart so positions reflect natural race order
-  const gapS = rankIndex * 1.4;
-  const driverElapsed = Math.max(0, elapsedSeconds + (totalSelected * 1.4) - gapS);
-  const totalLapFraction = driverElapsed / DEMO_LAP_DURATION_S;
-  const lap = Math.floor(totalLapFraction) + 1;
-  const withinLapFraction = totalLapFraction - Math.floor(totalLapFraction);
-  const exactIdx = withinLapFraction * DEMO_LAP.length;
-  const frameIdx = Math.floor(exactIdx) % DEMO_LAP.length;
-  const nextIdx = (frameIdx + 1) % DEMO_LAP.length;
-  const subFrac = exactIdx - Math.floor(exactIdx);
-
-  const f1 = DEMO_LAP[frameIdx];
-  const f2 = DEMO_LAP[nextIdx];
-
-  const x = f1.x + (f2.x - f1.x) * subFrac;
-  const y = f1.y + (f2.y - f1.y) * subFrac;
-  const speed = Math.round(f1.speed + (f2.speed - f1.speed) * subFrac);
-
-  const rpm = Math.round(5500 + (speed / 335) * 9500);
-  const throttle = speed > 200
-    ? Math.min(100, Math.round((speed - 100) / 2.35))
-    : Math.round(speed / 3.5);
-
-  const prevIdx = (frameIdx - 1 + DEMO_LAP.length) % DEMO_LAP.length;
-  const speedDrop = DEMO_LAP[prevIdx].speed - speed;
-  const brake = speedDrop > 5 ? Math.min(100, Math.round(speedDrop * 3.5)) : 0;
-
-  const speedDelta = speed - DEMO_LAP[prevIdx].speed;
-  const gForce = parseFloat((speedDelta / 15).toFixed(2));
-  const drs = f1.turn === 'Straight' && speed > 280 ? 2 : 0;
-
-  return {
-    type: 'telemetry',
-    driver: driverMeta.driver,
-    colour: driverMeta.colour,
-    abbreviation: driverMeta.abbreviation,
-    speed,
-    rpm,
-    gear: subFrac < 0.5 ? f1.gear : f2.gear,
-    throttle,
-    brake,
-    drs,
-    g_force: gForce,
-    x,
-    y,
-    lap,
-    turn: f1.turn,
-    distance: Math.round(withinLapFraction * 5891),
-    position: rankIndex + 1,
-    compound: driverMeta.compound,
-    tyre_life: lap,
-    in_pit: false,
-    track_status: '1',
-    timestamp: driverElapsed,
-  };
-}
-
 export default function useTelemetry() {
   // ── High-frequency data → refs (zero React re-renders) ──
   const driversRef = useRef({});
   const trackPathsRef = useRef({});
-  const sessionMetaRef = useRef({
-    id: 'demo-silverstone',
-    source: 'demo',
-    year: 2024,
-    track: 'British Grand Prix (Demo)',
-    session_type: 'R',
-    session_name: 'Race Simulation',
-    total_laps: 52,
-    track_outline: DEMO_OUTLINE,
-    corners: DEMO_CORNERS,
-    drivers: DEMO_DRIVERS,
-  });
+  const sessionMetaRef = useRef(null);
 
   // Per-driver lap history: { [driverNum]: [{ lap, time, s1, s2, s3, compound, is_pb }] }
   const lapHistoryRef = useRef({});
@@ -202,33 +18,25 @@ export default function useTelemetry() {
   // ── Low-frequency reactive UI state ──
   const [selectedDriver, setSelectedDriver] = useState(null);
   const [connected, setConnected] = useState(false);
-  const [mode, setMode] = useState(HAS_BACKEND ? 'connecting' : 'demo'); // 'live' | 'replay' | 'demo' | 'loading' | 'idle'
+  const [mode, setMode] = useState(HAS_BACKEND ? 'connecting' : 'offline'); // 'live' | 'replay' | 'loading' | 'idle' | 'connecting' | 'offline'
   const [sessionVersion, setSessionVersion] = useState(0);
-  const [sessionInfo, setSessionInfo] = useState({
-    id: 'demo-silverstone',
-    year: 2024,
-    track: 'British Grand Prix (Demo)',
-    session_type: 'R',
-    session_name: 'Race Simulation',
-    total_laps: 52,
-  });
+  const [sessionInfo, setSessionInfo] = useState(null);
   const [trackStatus, setTrackStatus] = useState({ status: '1', label: 'GREEN' });
   const [streamState, setStreamState] = useState({
-    state: HAS_BACKEND ? 'idle' : 'running',
+    state: 'idle',
     speed: 1.0,
-    current_lap: 1,
+    current_lap: 0,
     frame_count: 0,
     error: null,
   });
   const [standings, setStandings] = useState([]);
   const [lapTimes, setLapTimes] = useState([]);
-  const [lap, setLap] = useState(1);
+  const [lap, setLap] = useState(0);
   const [activeReplayFile, setActiveReplayFile] = useState(null);
 
   // ── Internal mutable refs ──
   const wsRef = useRef(null);
   const reconnectTimer = useRef(null);
-  const demoTimer = useRef(null);
   const standingsTimer = useRef(null);
   const selectedDriverRef = useRef(null);
   const modeRef = useRef(mode);
@@ -256,9 +64,7 @@ export default function useTelemetry() {
     if (
       selectedDriver != null &&
       API_BASE_URL &&
-      modeRef.current !== 'demo' &&
-      modeRef.current !== 'idle' &&
-      modeRef.current !== 'connecting'
+      (modeRef.current === 'replay' || modeRef.current === 'live')
     ) {
       fetch(`${API_BASE_URL}/api/pitwall/driver`, {
         method: 'POST',
@@ -271,16 +77,6 @@ export default function useTelemetry() {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
-
-  // Demo simulation clock
-  const demoStateRef = useRef({
-    active: false,
-    paused: false,
-    speed: 1.0,
-    simElapsedS: 0,
-    lastTickMs: 0,
-    drivers: DEMO_DRIVERS,
-  });
 
   const selectDriver = useCallback((driverNum) => {
     setSelectedDriver((prev) => {
@@ -303,11 +99,11 @@ export default function useTelemetry() {
     selectedDriverRef.current = null;
     setLapTimes([]);
     setStandings([]);
-    setLap(nextSessionMeta?.start_lap || 1);
+    setLap(nextSessionMeta?.start_lap || 0);
     setTrackStatus({ status: '1', label: 'GREEN' });
 
+    sessionMetaRef.current = nextSessionMeta;
     if (nextSessionMeta) {
-      sessionMetaRef.current = nextSessionMeta;
       setSessionInfo({
         id: nextSessionMeta.id,
         year: nextSessionMeta.year,
@@ -316,6 +112,8 @@ export default function useTelemetry() {
         session_name: nextSessionMeta.session_name,
         total_laps: nextSessionMeta.total_laps || 0,
       });
+    } else {
+      setSessionInfo(null);
     }
     setSessionVersion((v) => v + 1);
     notifyRenderListeners();
@@ -427,11 +225,6 @@ export default function useTelemetry() {
   const handleControlEnvelope = useCallback((msg) => {
     const msgType = msg.type;
     if (msgType === 'session_init' && msg.session) {
-      demoStateRef.current.active = false;
-      if (demoTimer.current) {
-        clearInterval(demoTimer.current);
-        demoTimer.current = null;
-      }
       setMode(msg.session.source === 'openf1' ? 'live' : 'replay');
       resetSessionState(msg.session);
       return true;
@@ -466,14 +259,18 @@ export default function useTelemetry() {
       setStreamState({
         state: msg.state || 'idle',
         speed: msg.speed ?? 1.0,
-        current_lap: msg.current_lap ?? 1,
+        current_lap: msg.current_lap ?? 0,
         frame_count: msg.frame_count ?? 0,
         error: msg.error ?? null,
       });
       if (msg.state === 'loading') {
         setMode('loading');
+      } else if (msg.state === 'idle') {
+        if (Object.keys(driversRef.current).length === 0) {
+          setMode('idle');
+        }
       } else if (msg.state === 'running' || msg.state === 'paused') {
-        if (modeRef.current === 'demo' || modeRef.current === 'loading' || modeRef.current === 'connecting') {
+        if (modeRef.current === 'idle' || modeRef.current === 'loading' || modeRef.current === 'connecting') {
           setMode(sessionMetaRef.current?.source === 'openf1' ? 'live' : 'replay');
         }
       }
@@ -483,91 +280,14 @@ export default function useTelemetry() {
     return false;
   }, [resetSessionState]);
 
-  const stopDemoTimer = useCallback(() => {
-    demoStateRef.current.active = false;
-    if (demoTimer.current) {
-      clearInterval(demoTimer.current);
-      demoTimer.current = null;
-    }
-  }, []);
-
-  const startDemoTimerLoop = useCallback((activeList = DEMO_DRIVERS, speed = 1.0) => {
-    stopDemoTimer();
-    demoStateRef.current = {
-      active: true,
-      paused: false,
-      speed,
-      simElapsedS: 0,
-      lastTickMs: performance.now(),
-      drivers: activeList,
-    };
-
-    demoTimer.current = setInterval(() => {
-      const ds = demoStateRef.current;
-      const now = performance.now();
-      const dt = Math.min((now - ds.lastTickMs) / 1000, 0.25);
-      ds.lastTickMs = now;
-      if (ds.paused) return;
-
-      ds.simElapsedS += dt * ds.speed;
-      ds.drivers.forEach((driverMeta, idx) => {
-        const frame = generateDemoFrame(driverMeta, idx, ds.drivers.length, ds.simElapsedS);
-        processTelemetryFrame(frame);
-      });
-      notifyRenderListeners();
-    }, DEMO_UPDATE_INTERVAL_MS);
-  }, [notifyRenderListeners, processTelemetryFrame, stopDemoTimer]);
-
-  const startDemoMode = useCallback((driverIds = 'all', speed = 1.0) => {
-    stopDemoTimer();
-    const selected =
-      driverIds === 'all' || !Array.isArray(driverIds) || driverIds.length === 0
-        ? DEMO_DRIVERS
-        : DEMO_DRIVERS.filter((d) => driverIds.includes(d.driver));
-
-    const activeList = selected.length > 0 ? selected : DEMO_DRIVERS;
-    const demoMeta = {
-      id: `demo-silverstone-${Date.now()}`,
-      source: 'demo',
-      year: 2024,
-      track: 'British Grand Prix (Demo)',
-      session_type: 'R',
-      session_name: 'Race Simulation',
-      total_laps: 52,
-      track_outline: DEMO_OUTLINE,
-      corners: DEMO_CORNERS,
-      drivers: activeList,
-    };
-
-    resetSessionState(demoMeta);
-    setActiveReplayFile(null);
-    setMode('demo');
-    setStreamState({ state: 'running', speed, current_lap: 1, frame_count: 0, error: null });
-    startDemoTimerLoop(activeList, speed);
-  }, [resetSessionState, startDemoTimerLoop, stopDemoTimer]);
-
-  // ── Playback & Stream Controls (unified across Backend & Demo) ──
+  // ── Playback & Stream Controls ──
   const togglePause = useCallback(async () => {
-    if (modeRef.current === 'demo') {
-      demoStateRef.current.paused = !demoStateRef.current.paused;
-      demoStateRef.current.lastTickMs = performance.now();
-      setStreamState((prev) => ({
-        ...prev,
-        state: demoStateRef.current.paused ? 'paused' : 'running',
-      }));
-      return;
-    }
     if (!API_BASE_URL) return;
     const endpoint = streamState.state === 'paused' ? 'resume' : 'pause';
     await fetch(`${API_BASE_URL}/api/stream/${endpoint}`, { method: 'POST' });
   }, [streamState.state]);
 
   const setPlaybackSpeed = useCallback(async (newSpeed) => {
-    if (modeRef.current === 'demo') {
-      demoStateRef.current.speed = newSpeed;
-      setStreamState((prev) => ({ ...prev, speed: newSpeed }));
-      return;
-    }
     if (!API_BASE_URL) return;
     await fetch(`${API_BASE_URL}/api/stream/speed`, {
       method: 'POST',
@@ -577,11 +297,6 @@ export default function useTelemetry() {
   }, []);
 
   const seekLap = useCallback(async (targetLap) => {
-    if (modeRef.current === 'demo') {
-      demoStateRef.current.simElapsedS = Math.max(0, (targetLap - 1) * DEMO_LAP_DURATION_S);
-      demoStateRef.current.lastTickMs = performance.now();
-      return;
-    }
     if (!API_BASE_URL) return;
     await fetch(`${API_BASE_URL}/api/stream/seek`, {
       method: 'POST',
@@ -591,27 +306,35 @@ export default function useTelemetry() {
   }, []);
 
   const stopStream = useCallback(async () => {
-    if (modeRef.current === 'demo') {
-      stopDemoTimer();
-      setStreamState((prev) => ({ ...prev, state: 'idle' }));
-      return;
+    if (API_BASE_URL) {
+      await fetch(`${API_BASE_URL}/api/stream/stop`, { method: 'POST' });
     }
-    if (!API_BASE_URL) return;
-    await fetch(`${API_BASE_URL}/api/stream/stop`, { method: 'POST' });
+    resetSessionState(null);
     setActiveReplayFile(null);
-    setMode('idle');
-  }, [stopDemoTimer]);
+    setStreamState({
+      state: 'idle',
+      speed: 1.0,
+      current_lap: 0,
+      frame_count: 0,
+      error: null,
+    });
+    setMode(HAS_BACKEND ? 'idle' : 'offline');
+  }, [resetSessionState]);
 
   const startBackendStream = useCallback(async (payload) => {
     if (!API_BASE_URL) {
-      startDemoMode(payload.drivers, payload.speed || 1.0);
-      return;
+      throw new Error('Backend URL is not configured.');
     }
-    stopDemoTimer();
-    resetSessionState();
+    resetSessionState(null);
     setActiveReplayFile(payload.replay_file || null);
     setMode('loading');
-    setStreamState({ state: 'loading', speed: payload.speed || 1.0, current_lap: payload.start_lap || 1, frame_count: 0, error: null });
+    setStreamState({
+      state: 'loading',
+      speed: payload.speed || 1.0,
+      current_lap: payload.start_lap || 1,
+      frame_count: 0,
+      error: null,
+    });
     const res = await fetch(`${API_BASE_URL}/api/stream/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -619,9 +342,11 @@ export default function useTelemetry() {
     });
     if (!res.ok) {
       const errText = await res.text();
+      setMode('idle');
       setStreamState((prev) => ({ ...prev, state: 'error', error: errText }));
+      throw new Error(errText || 'Failed to start telemetry stream');
     }
-  }, [resetSessionState, startDemoMode, stopDemoTimer]);
+  }, [resetSessionState]);
 
   // ── Standings refresh timer (throttled ~4 Hz) ──
   useEffect(() => {
@@ -631,11 +356,10 @@ export default function useTelemetry() {
     };
   }, [computeStandings]);
 
-  // ── WebSocket + Demo Lifecycle ──
+  // ── WebSocket Lifecycle ──
   useEffect(() => {
     if (!HAS_BACKEND || !TELEMETRY_WS_URL) {
-      startDemoTimerLoop(DEMO_DRIVERS, 1.0);
-      return () => stopDemoTimer();
+      return;
     }
 
     let cancelled = false;
@@ -653,6 +377,9 @@ export default function useTelemetry() {
 
         ws.onopen = () => {
           setConnected(true);
+          if (modeRef.current === 'connecting' || modeRef.current === 'offline') {
+            setMode('idle');
+          }
         };
 
         ws.onmessage = (event) => {
@@ -673,20 +400,10 @@ export default function useTelemetry() {
           for (const data of items) {
             if (!data) continue;
             if (handleControlEnvelope(data)) {
-              if (
-                data.type === 'stream_state' &&
-                data.state === 'idle' &&
-                !demoStateRef.current.active &&
-                Object.keys(driversRef.current).length === 0
-              ) {
-                startDemoMode('all', 1.0);
-              }
               continue;
             }
-            if (demoStateRef.current.active) {
-              stopDemoTimer();
-              resetSessionState();
-              setMode('replay');
+            if (modeRef.current === 'idle' || modeRef.current === 'loading' || modeRef.current === 'connecting') {
+              setMode(sessionMetaRef.current?.source === 'openf1' ? 'live' : 'replay');
             }
             processTelemetryFrame(data);
             updated = true;
@@ -698,8 +415,8 @@ export default function useTelemetry() {
 
         ws.onclose = () => {
           setConnected(false);
-          if (!demoStateRef.current.active && !cancelled) {
-            startDemoMode('all', 1.0);
+          if (modeRef.current === 'connecting') {
+            setMode('idle');
           }
           if (!cancelled) {
             reconnectTimer.current = setTimeout(connect, RECONNECT_MS);
@@ -711,9 +428,6 @@ export default function useTelemetry() {
         };
       } catch {
         setConnected(false);
-        if (!demoStateRef.current.active) {
-          startDemoMode('all', 1.0);
-        }
         if (!cancelled) {
           reconnectTimer.current = setTimeout(connect, RECONNECT_MS);
         }
@@ -724,11 +438,10 @@ export default function useTelemetry() {
 
     return () => {
       cancelled = true;
-      stopDemoTimer();
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, [handleControlEnvelope, notifyRenderListeners, processTelemetryFrame, resetSessionState, startDemoMode, startDemoTimerLoop, stopDemoTimer]);
+  }, [handleControlEnvelope, notifyRenderListeners, processTelemetryFrame]);
 
   return {
     driversRef,
@@ -748,7 +461,6 @@ export default function useTelemetry() {
     lap,
     activeReplayFile,
     startBackendStream,
-    startDemoMode,
     stopStream,
     togglePause,
     setPlaybackSpeed,

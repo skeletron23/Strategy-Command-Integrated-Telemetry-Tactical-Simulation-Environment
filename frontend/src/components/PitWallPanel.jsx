@@ -71,7 +71,7 @@ export default function PitWallPanel({
     <div className="pitwall-panel glass-panel animate-fade-in">
       <div className="pitwall-panel__header">
         <div className="pitwall-panel__title-group">
-          <span className={`status-dot ${pitwallConnected ? 'status-dot--online' : hasBackend ? 'status-dot--loading' : 'status-dot--demo'}`} />
+          <span className={`status-dot ${pitwallConnected ? 'status-dot--online' : hasBackend ? 'status-dot--loading' : 'status-dot--offline'}`} />
           <span className="pitwall-panel__title">AI Pit Wall</span>
           {activePlan && <span className="plan-pill">{activePlan}</span>}
           {effectiveDriver != null && (
@@ -150,11 +150,11 @@ export default function PitWallPanel({
       <div className="pitwall-panel__body">
         {!hasBackend ? (
           <div className="pw-empty-state">
-            <div className="pw-empty-state__title">Demo Mode Active</div>
+            <div className="pw-empty-state__title">Backend Not Configured</div>
             <p>
-              Connect a backend via <code>VITE_API_BASE_URL</code> to enable the live
-              Gemini 3.5 Flash-Lite Race Engineer, tyre cliff predictions, corner coaching,
-              and causal backtests.
+              Set <code>VITE_API_BASE_URL</code> to connect to the Cloud Run backend
+              and enable the live Gemini 3.5 Flash-Lite Race Engineer, tyre cliff predictions,
+              corner coaching, and causal backtests.
             </p>
           </div>
         ) : (

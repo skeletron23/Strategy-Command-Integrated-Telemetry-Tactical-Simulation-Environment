@@ -24,7 +24,7 @@
 ## 1. Elevator Pitch & Architecture (`[BUILT]`)
 
 ### Q1. Give a 60-second overview of the S.C.I.T.T.S.E. frontend. `[BUILT]`
-**A:** It's a **React 19 + Vite 8** real-time Formula 1 telemetry dashboard hosted statically on **Netlify** (`https://scittse.netlify.app`). It connects to the FastAPI Cloud Run backend over REST and WebSockets (`WS /ws/telemetry`) to render 20+ cars simultaneously on a circuit canvas with live speed, RPM, gear, longitudinal G, throttle/brake traces, DRS status, flag banners, race standings, and lap history. The core engineering challenge was keeping **20 Hz telemetry silky smooth without choking React reconciliation**, solved via a hybrid **mutable-ref + pub-sub + imperative Canvas/DOM** architecture paired with throttled `4 Hz` React state for tables. It also includes a self-contained **Silverstone Demo Mode** fallback whenever the backend is unreachable or unconfigured.
+**A:** It's a **React 19 + Vite 8** real-time Formula 1 telemetry dashboard hosted statically on **Netlify** (`https://scittse.netlify.app`). It connects to the FastAPI Cloud Run backend over REST and WebSockets (`WS /ws/telemetry`) to render 20+ cars simultaneously on a circuit canvas with live speed, RPM, gear, longitudinal G, throttle/brake traces, DRS status, flag banners, race standings, and lap history. The core engineering challenge was keeping **20 Hz telemetry silky smooth without choking React reconciliation**, solved via a hybrid **mutable-ref + pub-sub + imperative Canvas/DOM** architecture paired with throttled `4 Hz` React state for tables. On initial load, the dashboard stays on standby until the user selects a race (and prompts them with the Race Launcher modal if no race is started within 6 seconds).
 
 ### Q2. Walk through the component tree in `App.jsx`. `[BUILT]`
 **A:** `App.jsx` calls the single orchestration hook `useTelemetry()` and renders:
@@ -115,16 +115,16 @@
 ## 5. WebSocket Lifecycle, Demo Fallback & Runtime Config (`[BUILT]`)
 
 ### Q20. How does `config.js` prevent broken localhost requests on Netlify? `[BUILT]`
-**A:** It reads `VITE_API_BASE_URL` (trimmed, trailing slash stripped) and `VITE_TELEMETRY_WS_URL`. Only when running on `localhost`/`127.0.0.1`/`[::1]` does it default to `http://127.0.0.1:8000`. In production with no env var set, `HAS_BACKEND` is `false` so the app enters standalone **Demo Mode** cleanly without spamming failed `ws://127.0.0.1` console errors. When `VITE_API_BASE_URL` *is* set (`https://scittse-backend-60837534640.us-central1.run.app`), `deriveWsUrl` automatically upgrades `https://` → `wss://` and appends `/ws/telemetry`.
+**A:** It reads `VITE_API_BASE_URL` (trimmed, trailing slash stripped) and `VITE_TELEMETRY_WS_URL`. Only when running on `localhost`/`127.0.0.1`/`[::1]` does it default to `http://127.0.0.1:8000`. In production with no env var set, `HAS_BACKEND` is `false` so the app enters `offline` standby cleanly without spamming failed `ws://127.0.0.1` console errors. When `VITE_API_BASE_URL` *is* set (`https://scittse-backend-60837534640.us-central1.run.app`), `deriveWsUrl` automatically upgrades `https://` → `wss://` and appends `/ws/telemetry` and `/ws/pitwall`.
 
-### Q21. How does Demo Mode simulate realistic telemetry with zero backend? `[BUILT]`
-**A:** `SILVERSTONE_WAYPOINTS` defines `[x, y, speed, gear, turn]` checkpoints interpolated to `DEMO_FRAMES_PER_LAP = 600` points. `generateDemoFrame()` staggers 20 cars by `1.4s` gaps, computes speed-derived RPM, throttle, finite-difference brake pressure, longitudinal G-force, and DRS (`turn === 'Straight' && speed > 280`), ticking at 20 Hz (`DEMO_UPDATE_INTERVAL_MS = 50ms`) with full pause/speed/seek support using the exact same `processTelemetryFrame` pipeline as real replays!
+### Q21. How does the dashboard handle initial load before a race is started? `[BUILT]`
+**A:** Demo Mode was removed so the app never auto-streams synthetic telemetry. On boot, `useTelemetry` connects to `WS /ws/telemetry` and stays in `idle` standby with a clear `TrackMap` standby overlay, and `App.jsx` automatically prompts the user with `RaceLauncherModal` after 6 seconds if they haven't opened the launcher or started a session yet.
 
 ### Q22. How does WebSocket reconnection work, and how do you prevent zombie timers on unmount? `[BUILT]`
-**A:** `ws.onclose` and `catch` fall back gracefully to Demo Mode and schedule `setTimeout(connect, 3000)` unless `cancelled === true`. In the `useEffect` cleanup, it sets `cancelled = true`, stops the demo interval, clears `reconnectTimer.current`, and closes `wsRef.current` — avoiding duplicate sockets under React 19 `StrictMode` double-invocation!
+**A:** `ws.onclose` and `catch` schedule `setTimeout(connect, 3000)` unless `cancelled === true`. In the `useEffect` cleanup, it sets `cancelled = true`, clears `reconnectTimer.current`, and closes `wsRef.current` — avoiding duplicate sockets under React 19 `StrictMode` double-invocation!
 
-### Q23. What subtle bug happens when `stream_state: "idle"` arrives right after connecting to Cloud Run? `[BUILT]`
-**A:** When the backend just woke up (scale-to-zero), `state` is `"idle"` and zero telemetry frames are flowing yet. `useTelemetry` handles that explicitly: if `state === 'idle'`, demo isn't running, and `driversRef` is empty, it immediately launches Demo Mode so users never stare at a blank black track! As soon as a real frame arrives, it stops Demo Mode, clears demo refs, and switches seamlessly to `replay` mode.
+### Q23. What happens when `stream_state: "idle"` arrives right after connecting to Cloud Run? `[BUILT]`
+**A:** When the backend just woke up (scale-to-zero), `state` is `"idle"` and zero telemetry frames are flowing yet. `useTelemetry` keeps `mode` as `'idle'` so the standby overlay remains visible until the user starts a race; as soon as `session_init` or a telemetry frame arrives, it switches seamlessly to `'replay'` or `'live'` mode.
 
 ---
 
@@ -182,8 +182,8 @@
 - `StatusBar.jsx`: displays the active `PLAN A / B / C` pill and AI Pit Wall WS connection dot.
 - `PitWallPanel.jsx`: 5 tabs — **Radio**, **Chat** (safe markdown renderer + `evidence_used` chips + `Live AI`/`Fallback` badge), **Strategy** (`P10/P50/P90` SVG degradation curve + crossover banner + undercut card), **Coaching** (corner deltas + reference driver selector), and **Evals** (model CV metrics, causal backtest, post-race debrief → RAG, Firestore Vector RAG search).
 
-### Q34. How does `usePitWall.js` behave in Netlify Demo Mode (no backend)? `[BUILT]`
-**A:** Checks `HAS_BACKEND` from `config.js`; when false, it skips `WS /ws/pitwall` and REST calls and renders a clean *"Demo Mode Active — Connect a backend via `VITE_API_BASE_URL`"* empty state rather than firing doomed WebSocket reconnect loops.
+### Q34. How does `usePitWall.js` behave when `HAS_BACKEND` is false? `[BUILT]`
+**A:** Checks `HAS_BACKEND` from `config.js`; when false, it skips `WS /ws/pitwall` and REST calls and renders a clean *"Backend Not Configured — Set `VITE_API_BASE_URL`"* empty state rather than firing doomed WebSocket reconnect loops.
 
 ### Q35. How do you prevent stale chat/radio messages when switching drivers mid-replay? `[BUILT]`
 **A:** When `selectedDriver` changes: `useTelemetry.js` fires best-effort `POST /api/pitwall/driver`, `usePitWall.js` aborts any in-flight `/api/pitwall/briefing` fetch via `AbortController`, clears any stale corner highlight, and isolates chat history per `${sessionKey}:${driver}` thread key.

@@ -10,11 +10,13 @@ export default function PlaybackBar({
   onSetSpeed,
   onSeekLap,
   onStop,
+  onOpenLauncher,
 }) {
   const [lapInput, setLapInput] = useState('1');
   const isPaused = streamState?.state === 'paused';
   const currentSpeed = streamState?.speed || 1;
   const isLiveFeed = mode === 'live';
+  const isStreaming = mode === 'replay' || mode === 'live' || mode === 'loading';
 
   function handleSeekSubmit(e) {
     e.preventDefault();
@@ -24,11 +26,29 @@ export default function PlaybackBar({
     }
   }
 
+  if (!isStreaming) {
+    return (
+      <div className="playback-bar glass-panel">
+        <span className="playback-bar__idle-text">
+          No telemetry stream active. Select a Grand Prix replay or live feed to start.
+        </span>
+        <button type="button" className="ctrl-btn ctrl-btn--primary" onClick={onOpenLauncher}>
+          ▶ Select / Start Race
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="playback-bar glass-panel">
       <div className="playback-bar__group">
         {!isLiveFeed && (
-          <button type="button" className="ctrl-btn ctrl-btn--primary" onClick={onTogglePause}>
+          <button
+            type="button"
+            className="ctrl-btn ctrl-btn--primary"
+            disabled={mode === 'loading'}
+            onClick={onTogglePause}
+          >
             {isPaused ? '▶ Resume' : '⏸ Pause'}
           </button>
         )}
@@ -39,6 +59,7 @@ export default function PlaybackBar({
               <button
                 key={spd}
                 type="button"
+                disabled={mode === 'loading'}
                 className={`speed-pill ${Math.abs(currentSpeed - spd) < 0.05 ? 'is-active' : ''}`}
                 onClick={() => onSetSpeed(spd)}
               >
@@ -61,8 +82,9 @@ export default function PlaybackBar({
               value={lapInput}
               onChange={(e) => setLapInput(e.target.value)}
               className="seek-input"
+              disabled={mode === 'loading'}
             />
-            <button type="submit" className="ctrl-btn">Go</button>
+            <button type="submit" className="ctrl-btn" disabled={mode === 'loading'}>Go</button>
           </form>
         )}
 

@@ -1,7 +1,6 @@
 // Runtime configuration for API & WebSocket endpoints.
 // In local development, defaults to http://127.0.0.1:8000.
-// In production (e.g. Netlify) without VITE_API_BASE_URL set, runs in standalone Demo Mode
-// without attempting doomed localhost WebSocket connections.
+// In production (e.g. Netlify), requires VITE_API_BASE_URL to connect to the Cloud Run backend.
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 const rawWsUrl = (import.meta.env.VITE_TELEMETRY_WS_URL || '').trim();
