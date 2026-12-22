@@ -1,145 +1,121 @@
 {
   "document": {
     "name": "S.C.I.T.T.S.E. Project Logic",
-    "version": "1.0.0",
-    "generated_at": "2026-11-03",
-    "purpose": "Machine-readable reference for the implemented features, data flow, technology stack, runtime behavior, model pipeline, configuration, and source ownership of the project.",
+    "version": "2.0.0",
+    "generated_at": "2026-12-22",
+    "purpose": "Machine-readable reference for the active frontend application, decoupled Cloud Run backend contracts, AI Pit Wall Race Engineer architecture, ML model metadata, configuration, and source ownership.",
     "scope": {
-      "active_application": "frontend/src plus backend and ml services",
-      "legacy_surface": "root index.html is retained as an earlier standalone dashboard and is not mounted by the Vite React entry point",
-      "generated_or_local_data_excluded": [
-        "frontend/node_modules",
-        "venv",
-        "cache",
-        "backend/fastf1_http_cache.sqlite",
-        "ml/fastf1_cache",
-        "compiled frontend/dist"
+      "this_repository": "frontend/src React 19 + Vite 8 application, deployment config (netlify.toml), and handoff docs",
+      "backend_repository": "Scittse-Backend (separate repo deployed to Google Cloud Run; documented via docs/PIT_WALL_FRONTEND_HANDOFF.md)",
+      "removed_legacy_surfaces": [
+        "Legacy standalone root index.html",
+        "Legacy Redis Pub/Sub + MessagePack gateway architecture",
+        "Legacy separate port 8001 ML inference service (useInference.js, StintProjection)",
+        "Legacy local ml/ pipeline and cached artifacts",
+        "In-browser Silverstone Demo Mode (removed in commit 13bdc3d)"
       ]
     }
   },
   "product": {
     "name": "Strategy Command Integrated Telemetry Tactical Simulation Environment",
     "short_name": "S.C.I.T.T.S.E.",
-    "domain": "Real-time Formula 1 telemetry visualization and tire strategy simulation",
+    "domain": "Real-time Formula 1 telemetry visualization and AI Pit Wall Race Engineer",
     "primary_user_experience": [
-      "Watch all available drivers move around a normalized circuit map.",
-      "Click a driver to inspect smoothed live telemetry gauges.",
-      "Review lap timing history and deltas.",
-      "Review a six-lap tire degradation projection.",
-      "Continue using a deterministic frontend demo when either backend service is unavailable."
-    ],
-    "success_path": [
-      "A telemetry source yields the common frame contract.",
-      "backend/ingestion.py MessagePack-encodes each frame and publishes it to Redis channel race:telemetry.",
-      "backend/main.py subscribes to Redis and forwards decoded frames as JSON over /ws/telemetry.",
-      "frontend/src/hooks/useTelemetry.js updates driver refs, paths, lap state, and the demo fallback.",
-      "React canvas components render telemetry without high-frequency React re-renders.",
-      "frontend/src/hooks/useInference.js sends contextual tire requests to /ws/predict/tire-degradation.",
-      "ml/inference.py validates the request, builds model features, runs XGBoost, and returns a projection.",
-      "StintProjection renders the returned projection and summary."
+      "Launch a pre-baked GCS Grand Prix replay, local FastF1 session (when enabled), or live OpenF1 stream.",
+      "Watch drivers move around a dual-layer HTML5 Canvas circuit map with flag-colored track status and click-to-inspect.",
+      "Inspect zero-rerender driver telemetry gauges and a pause-safe scrolling Speed/Throttle/Brake trace.",
+      "Monitor live sorted race standings (with AI BOX/CLIFF/WIN alerts) and per-driver lap timing deltas.",
+      "Receive proactive AI radio alerts, chat with a tool-grounded Gemini 3.5 Flash-Lite race engineer, analyze P10/P50/P90 tyre degradation and pit windows, inspect corner coaching deltas (highlighting corners on the track map), and run causal backtests or post-race debriefs."
     ]
   },
   "architecture": {
-    "style": "Decoupled producer, message bus, API gateway, browser client, and optional ML service",
+    "style": "Decoupled hot-path telemetry WebSocket and AI Pit Wall channel hosted on a single Cloud Run FastAPI service",
+    "design_principle": "LLM, RAG, and strategy computation run completely outside the 20 Hz telemetry canvas loop so AI latency never stalls car positions or gauges.",
     "runtime_nodes": [
       {
-        "name": "telemetry_source",
-        "responsibility": "Replay cached historical FastF1 telemetry or subscribe to OpenF1 live telemetry.",
-        "implementations": [
-          "backend/sources/fastf1_replay.py",
-          "backend/sources/openf1_live.py"
+        "name": "frontend",
+        "responsibility": "Render telemetry, track map, standings, lap history, race launcher, playback controls, and AI Pit Wall UI.",
+        "hosting": "Netlify (frontend/ -> frontend/dist)",
+        "entrypoint": "frontend/src/main.jsx"
+      },
+      {
+        "name": "scittse_backend",
+        "responsibility": "Stream telemetry replays, run causal RaceState + pure-Python strategy/ML/coaching engines, serve LangGraph agent, and expose REST + dual WebSockets.",
+        "hosting": "Google Cloud Run (python:3.12-slim, 1 vCPU, 1 GiB, min-instances=0, max-instances=1, --session-affinity)",
+        "base_url_env": "VITE_API_BASE_URL",
+        "mode": "Replay-only in cloud (fastf1_enabled: false), backed by GCS .jsonl.gz replays",
+        "websockets": [
+          "/ws/telemetry",
+          "/ws/pitwall"
         ]
       },
       {
-        "name": "redis_bus",
-        "responsibility": "In-memory Pub/Sub transport for packed telemetry frames.",
-        "technology": "Redis 7 Alpine",
-        "channel": "race:telemetry",
-        "serialization": "MessagePack"
+        "name": "llm_and_agent",
+        "responsibility": "Tool-grounded race engineer chat and proactive radio messages with deterministic fallback.",
+        "orchestration": "LangGraph 1.x (max 4 tool hops)",
+        "provider": "google_genai",
+        "model": "gemini-3.5-flash-lite",
+        "checkpointer": "FirestoreSaver (persists chat history per session_id:driver)"
       },
       {
-        "name": "telemetry_gateway",
-        "responsibility": "Bridge Redis Pub/Sub to browser WebSocket clients.",
-        "entrypoint": "backend/main.py",
-        "port": 8000,
-        "websocket": "/ws/telemetry"
+        "name": "firestore_vector_rag",
+        "responsibility": "Semantic retrieval over FIA sporting regulations, tyre engineering playbook, radio protocol, priority circuits, and closed-loop post-race debriefs.",
+        "embeddings": "text-embedding-005 (768-dim, us-central1)",
+        "search": "Native Firestore find_nearest (COSINE)"
       },
       {
-        "name": "frontend",
-        "responsibility": "Render telemetry, map state, lap timing, and strategy cards.",
-        "entrypoint": "frontend/src/main.jsx",
-        "dev_server": "Vite",
-        "default_port": 5173
-      },
-      {
-        "name": "inference_service",
-        "responsibility": "Serve tire degradation projections from the trained XGBoost model.",
-        "entrypoint": "ml/inference.py",
-        "port": 8001,
-        "http": [
-          "GET /health",
-          "GET /model/info",
-          "POST /predict/tire-degradation"
-        ],
-        "websocket": "/ws/predict/tire-degradation"
+        "name": "cloud_tyre_model",
+        "responsibility": "Pure-Python JSON tree-walker inference (~6 ms, zero xgboost/sklearn/pandas runtime deps).",
+        "version": "v_20261219_145842",
+        "training_data": "91 OpenF1 races (104,280 BigQuery rows, 55,188 clean dry laps, 3,413 stints)",
+        "metrics": {
+          "positive_r2_circuits": "26 / 26",
+          "stint_group_cv_mae_s": 0.326,
+          "stint_group_cv_r2": 0.6778,
+          "loro_cv_mae_s": 0.3561,
+          "loro_cv_r2": 0.6087,
+          "interval_80_coverage": 0.7592,
+          "cliff_roc_auc": 0.6988,
+          "five_replay_eval_mean_mae_s": 0.3971
+        }
       }
     ],
     "flows": [
       {
-        "name": "historical_telemetry",
+        "name": "telemetry_hot_path",
         "steps": [
-          "FastF1ReplaySource loads a session and telemetry from the local FastF1 cache.",
-          "Each selected driver's telemetry becomes an independent iterator.",
-          "A min-heap performs a k-way timestamp merge across driver iterators.",
-          "Frames are paced against source timestamps and yielded in near-real time.",
-          "ingestion.py packs and publishes frames to Redis."
+          "useTelemetry opens WS /ws/telemetry (JSON messages).",
+          "Control envelopes (session_init, track_status, lap_complete, stream_state) update low-frequency React state.",
+          "Telemetry frames (single or batch) write directly to driversRef and trackPathsRef (capped at TRAIL_MAX=220).",
+          "subscribeRender notifies TrackMap and TelemetryPanel to repaint imperatively without React re-renders.",
+          "Standings recompute on a throttled 250 ms timer (~4 Hz)."
         ]
       },
       {
-        "name": "live_telemetry",
+        "name": "pitwall_channel",
         "steps": [
-          "OpenF1LiveSource opens the configured OpenF1 WebSocket.",
-          "It subscribes to car_data, position, and lap_count.",
-          "Position and lap messages merge into per-driver state.",
-          "car_data emits the latest merged common frame.",
-          "Frames are queued through a bounded queue; slow consumers cause frames to be dropped rather than blocking indefinitely."
-        ]
-      },
-      {
-        "name": "browser_telemetry",
-        "steps": [
-          "useTelemetry opens ws://127.0.0.1:8000/ws/telemetry.",
-          "MessagePack binary frames from the gateway are decoded when binary data is received; JSON-compatible data is also supported by the current client path.",
-          "The latest frame is stored by driver number in driversRef.",
-          "The driver's normalized position is appended to trackPathsRef and capped at 5,000 points.",
-          "The first received driver is used as the lap-boundary primary.",
-          "TrackMap and TelemetryPanel draw from refs inside requestAnimationFrame loops."
-        ]
-      },
-      {
-        "name": "browser_inference",
-        "steps": [
-          "useInference opens ws://127.0.0.1:8001/ws/predict/tire-degradation once per hook lifetime.",
-          "Every 1,500 ms while connected it sends a Great Britain, MEDIUM-tire request using the current lap.",
-          "The service returns a six-point projection and summary.",
-          "When disconnected, the hook generates a local projection every two seconds and retries after five seconds."
+          "usePitWall boots by fetching /api/pitwall/status, /api/sessions/cached, /api/pitwall/model/metrics, and /api/pitwall/evals.",
+          "Opens WS /ws/pitwall with exponential backoff (3 s to 15 s cap) to receive pitwall_status, pitwall_radio, pitwall_update, and pitwall_plan_change.",
+          "Selecting a driver during an active stream fires best-effort POST /api/pitwall/driver.",
+          "Briefing (GET /api/pitwall/briefing) hydrates Strategy and Coaching tabs either for the live stream or a point-in-time (replay_file, driver, lap) inspection.",
+          "Chat (POST /api/pitwall/chat) omits replay_file & lap during an active stream to use live RaceState, or includes them for stateless point-in-time queries."
         ]
       }
     ]
   },
   "technology_stack": {
     "frontend": {
-      "language": "JavaScript",
-      "ui": "React",
-      "bundler": "Vite",
-      "rendering": "HTML5 Canvas 2D plus React layout components",
+      "language": "JavaScript (JSX)",
+      "ui": "React 19 (^19.2.4)",
+      "bundler": "Vite 8 (^8.0.1)",
+      "rendering": "HTML5 Canvas 2D, custom SVG charts, CSS3 glassmorphism",
       "dependencies": {
-        "react": "frontend/package.json",
-        "react-dom": "frontend/package.json",
-        "@msgpack/msgpack": "frontend/package.json"
+        "react": "^19.2.4",
+        "react-dom": "^19.2.4"
       },
       "development": {
-        "eslint": "frontend/package.json",
+        "eslint": "^9.39.4",
+        "lighthouse_plugin": "@netlify/plugin-lighthouse",
         "scripts": [
           "npm run dev",
           "npm run build",
@@ -148,502 +124,145 @@
         ]
       }
     },
-    "backend": {
-      "language": "Python 3.11+",
-      "api": "FastAPI",
-      "server": "Uvicorn",
-      "transport": "WebSockets",
-      "broker_client": "redis-py asyncio for the gateway and redis-py synchronous client for ingestion",
-      "serialization": "msgpack"
-    },
-    "data_and_replay": {
-      "historical_source": "FastF1",
-      "live_source": "OpenF1 WebSocket API",
-      "tabular_processing": "Pandas",
-      "numeric_processing": "NumPy",
-      "cache": "FastF1 local cache",
-      "broker": "Redis 7"
-    },
-    "machine_learning": {
-      "framework": "XGBoost",
-      "model_type": "XGBRegressor",
-      "validation_metrics": "scikit-learn",
-      "model_format": "XGBoost UBJ",
-      "dataset_format": "Parquet",
-      "request_validation": "Pydantic"
-    },
-    "infrastructure": {
-      "container_orchestration": "Docker Compose",
-      "compose_services": [
-        "redis"
-      ],
-      "windows_launchers": [
-        "run_backend.bat",
-        "run_ingestion.bat"
-      ]
+    "backend_external": {
+      "language": "Python 3.12",
+      "api": "FastAPI + WebSockets on Google Cloud Run",
+      "storage": "Google Cloud Storage (.jsonl.gz replays) + Firestore Native",
+      "ai": "LangGraph 1.x + langchain-google-genai 4.x (gemini-3.5-flash-lite) + text-embedding-005"
     }
   },
-  "contracts": {
-    "telemetry_frame": {
-      "description": "Every source must yield this shape before Redis serialization.",
-      "required_fields": {
-        "driver": "integer driver number",
-        "colour": "CSS hex color string",
-        "abbreviation": "driver abbreviation or number",
-        "rpm": "integer engine RPM",
-        "speed": "integer km/h",
-        "gear": "integer; zero means neutral",
-        "throttle": "integer percentage from 0 to 100",
-        "brake": "integer percentage from 0 to 100",
-        "g_force": "float longitudinal G, rounded to two decimals",
-        "x": "float normalized coordinate from 0 to 1",
-        "y": "float normalized coordinate from 0 to 1",
-        "lap": "integer current lap, normally at least 1",
-        "turn": "Straight or a corner number string",
-        "timestamp": "float session elapsed time in seconds (monotonic from source)"
-      },
-      "owner": "backend/sources/base.py"
-    },
-    "redis_message": {
-      "channel": "race:telemetry",
-      "write": "msgpack.packb(frame)",
-      "read": "msgpack.unpackb(message['data'])",
-      "browser_representation": "JSON WebSocket object"
-    },
-    "inference_request": {
-      "required": {
-        "tyre_life": "integer >= 0",
-        "compound": "SOFT, MEDIUM, or HARD, normalized uppercase",
-        "lap_number": "integer >= 1",
-        "circuit": "string",
-        "track_temp": "number",
-        "air_temp": "number",
-        "humidity": "number",
-        "pressure": "number",
-        "wind_speed": "number"
-      },
-      "optional_or_defaulted": {
-        "stint_laps_ahead": "integer 1..80, default 5",
-        "fresh_tyre": "integer 0..1, default 0",
-        "session_progress_pct": "number 0..1",
-        "total_race_laps": "integer >= 1",
-        "era_encoded": "integer 0..1",
-        "year": "integer >= 2018"
-      },
-      "frontend_defaults": {
-        "compound": "MEDIUM",
-        "stint_laps_ahead": 6,
-        "circuit": "Great Britain",
-        "fresh_tyre": 0,
-        "track_temp": 32.0,
-        "air_temp": 24.0,
-        "humidity": 45.0,
-        "pressure": 1013.0,
-        "wind_speed": 3.0,
-        "total_race_laps": 52,
-        "year": 2024
-      }
-    },
-    "inference_response": {
-      "projection_item": {
-        "lap_offset": "integer starting at 1",
-        "projected_lap_number": "current lap plus offset",
-        "projected_tyre_life": "current tire life plus offset",
-        "predicted_lap_time_s": "number rounded to three decimals"
-      },
-      "summary": [
-        "first_projected_lap_time_s",
-        "last_projected_lap_time_s",
-        "stint_time_delta_s"
-      ],
-      "additional_field": "request contains the normalized request model in HTTP/WS service responses"
+  "api_contracts": {
+    "telemetry_and_sessions": [
+      "WS /ws/telemetry",
+      "GET /api/sessions/cached",
+      "GET /api/sessions/schedule?year=",
+      "GET /api/sessions/drivers?year=&track=&session=&file=",
+      "POST /api/stream/start",
+      "POST /api/stream/pause",
+      "POST /api/stream/resume",
+      "POST /api/stream/speed",
+      "POST /api/stream/seek",
+      "POST /api/stream/stop"
+    ],
+    "pitwall_rest_and_ws": [
+      "WS /ws/pitwall",
+      "GET /api/pitwall/status",
+      "POST /api/pitwall/driver",
+      "GET /api/pitwall/briefing",
+      "GET /api/pitwall/coaching",
+      "GET /api/pitwall/tyres",
+      "GET /api/pitwall/strategy",
+      "GET /api/pitwall/radio",
+      "POST /api/pitwall/chat",
+      "POST /api/pitwall/validate",
+      "POST /api/pitwall/debrief",
+      "GET /api/pitwall/evals",
+      "GET /api/pitwall/model/metrics",
+      "GET /api/pitwall/rag"
+    ],
+    "available_gcs_replays": [
+      "2023_dutch_grand_prix_r.jsonl.gz",
+      "2024_british_grand_prix_r.jsonl.gz",
+      "2025_british_grand_prix_r.jsonl.gz",
+      "2026_australian_grand_prix_r.jsonl.gz",
+      "2026_british_grand_prix_r.jsonl.gz"
+    ],
+    "concurrency_limits": {
+      "/api/pitwall/chat": "4 concurrent (HTTP 429 otherwise)",
+      "/api/pitwall/validate and /api/pitwall/debrief": "2 concurrent (~20-35 s CPU each, HTTP 429 otherwise)"
     }
   },
-  "features": {
-    "multi_driver_track_map": {
-      "implementation": "frontend/src/components/TrackMap.jsx",
-      "behavior": [
-        "Uses separate static track and dynamic car canvases.",
-        "Selects the current driver's path if available; otherwise uses the longest known path.",
-        "Draws a dark track outline and caps path rendering to about 1,000 sampled points for paths over 2,000 points.",
-        "Uses device-pixel-ratio-aware resizing and a square centered map area with 30 px padding.",
-        "Interpolates each displayed driver position with exponential lerp at LERP_SPEED 14.",
-        "Draws a colored glow, abbreviation, and cyan selection ring.",
-        "Selects the nearest driver within a 20 px click threshold.",
-        "Displays AWAITING TRACK DATA when no drivers exist."
-      ]
-    },
-    "click_to_inspect": {
-      "implementation": "frontend/src/hooks/useTelemetry.js and frontend/src/components/TrackMap.jsx",
-      "behavior": "Clicking a driver toggles selectedDriver; clicking the selected driver again clears the selection.",
-      "consumer": "TelemetryPanel reads the selected driver's latest ref data."
-    },
-    "telemetry_gauges": {
-      "implementation": "frontend/src/components/TelemetryPanel.jsx",
-      "behavior": [
-        "Canvas-rendered driver header, speed ring, RPM bar, gear indicator, throttle bar, brake bar, and G-force display.",
-        "Speed, RPM, throttle, brake, and G-force use frame-rate-independent exponential interpolation at LERP_SPEED 12.",
-        "Gear changes immediately because it is discrete.",
-        "Without a selected driver, displays CLICK A DRIVER ON THE TRACK MAP."
-      ]
-    },
-    "lap_timing": {
-      "implementation": "frontend/src/hooks/useTelemetry.js and frontend/src/components/LapTimingTable.jsx",
-      "behavior": [
-        "Uses the first received driver as the primary lap source.",
-        "Records a measured first lap and synthetic fallback values for later laps.",
-        "Retains the latest 30 entries.",
-        "Computes adjacent lap deltas and highlights the fastest entry.",
-        "Automatically scrolls to the newest entry."
-      ]
-    },
-    "tire_degradation_projection": {
-      "implementation": "frontend/src/hooks/useInference.js, frontend/src/components/StintProjection.jsx, ml/inference.py",
-      "behavior": [
-        "The ML service projects one row per lap offset.",
-        "The UI shows the next predicted lap, total stint delta, six-point curve, and MEDIUM compound badge.",
-        "The chart uses a red line, glow, gradient fill, grid, and endpoint labels.",
-        "The frontend demo projection increases lap time gradually when the service is offline."
-      ]
-    },
-    "demo_modes": {
-      "telemetry": {
-        "implementation": "frontend/src/hooks/useTelemetry.js",
-        "behavior": [
-          "Generates 20 phase-shifted drivers around approximated Silverstone waypoints.",
-          "Interpolates 600 points per lap.",
-          "Synthesizes speed, RPM, gear, throttle, brake, longitudinal G, turn, color, and abbreviation.",
-          "Runs at approximately 100 ms intervals.",
-          "Stops when the telemetry WebSocket opens and resumes after close."
-        ]
-      },
-      "inference": {
-        "implementation": "frontend/src/hooks/useInference.js",
-        "behavior": "Generates six projected laps with a small random baseline and increasing lap-time degradation every two seconds."
-      }
-    },
-    "status_bar": {
-      "implementation": "frontend/src/components/StatusBar.jsx",
-      "behavior": [
-        "Shows brand and version v3.0.",
-        "Shows TELEMETRY LIVE or TELEMETRY DEMO.",
-        "Shows ML ONLINE or ML DEMO.",
-        "Shows current lap or an em dash."
-      ]
-    }
+  "frontend_components": {
+    "App.jsx": "Composes useTelemetry + usePitWall, auto-opens RaceLauncherModal after 6 s when idle, and connects corner highlights and tyre alerts across panels.",
+    "StatusBar.jsx": "Event branding, track flag pill, active strategy plan pill, Pit Wall WS dot, telemetry mode dot, lap counter, and race launcher button.",
+    "TelemetryPanel.jsx": "Imperative DOM-ref updates for speed ring, DRS, gear dots, longitudinal G, RPM/throttle/brake bars, and a 120-sample pause-safe canvas trace.",
+    "TrackMap.jsx": "Dual-layer DPR-aware canvas with flag-colored outline, corner markers, corner-loss highlights from coaching, selected-driver trail, pit rings, click-to-inspect (22 px threshold), and standby overlay.",
+    "PlaybackBar.jsx": "Pause/resume, speed pills (0.5x-10x), lap seek form, and stop button (replay controls hidden on live OpenF1 feeds).",
+    "TimingTower.jsx": "Sorted standings with team swatch, PIT badge, gap to leader, compound/age pill, and AI alert badges (BOX, CLIFF, WIN).",
+    "LapTimingTable.jsx": "Auto-scrolling completed lap history with adjacent deltas and fastest-lap purple highlight.",
+    "RaceLauncherModal.jsx": "Cached/GCS replay chips, optional FastF1 schedule picker (when fastf1_enabled), OpenF1 live tab, initial speed/start lap, and driver grid selector.",
+    "PitWallPanel.jsx": "Tabbed container (Radio, Chat, Strategy, Coaching, Evals) with point-in-time selector when no live stream is active.",
+    "PitWallRadioFeed.jsx": "Urgency-coded proactive radio cards (CRITICAL, WARNING, ADVISORY, INFO) with confidence, Live AI/Fallback badge, and expandable evidence_used chips.",
+    "PitWallChat.jsx": "Interactive race engineer chat with quick prompts, markdown rendering, confidence/fallback badges, and expandable evidence chips.",
+    "PitWallStrategy.jsx": "Crossover weather banner, recommended call card, 2-compound rule status, undercut card, online calibration readout, SVG P10/P50/P90 degradation curve with pit window & cliff markers, and filterable simulated pit options.",
+    "PitWallCoaching.jsx": "Reference driver picker, Top Losses vs All Corners toggle, and clickable corner delta cards that highlight the turn on TrackMap.",
+    "PitWallEvals.jsx": "Production model CV scorecard, causal backtest runner, post-race debrief generator indexed to RAG, historical Firestore eval runs, and direct RAG search.",
+    "MarkdownText.jsx": "Zero-dependency safe markdown renderer for headings, bold, italic, inline code, and lists."
   },
-  "source_logic": {
-    "shared_helpers": {
-      "file": "backend/sources/base.py",
-      "algorithms": [
-        "safe_cast returns a default for NaN, invalid, or incompatible values.",
-        "get_current_turn returns a corner number when car distance is within 100 meters; otherwise Straight.",
-        "normalise_coords preserves aspect ratio by embedding circuit bounds in a square and scaling to normalized coordinates."
-      ]
+  "configuration": {
+    "netlify_build": {
+      "config_file": "netlify.toml",
+      "base": "frontend",
+      "command": "npm run build",
+      "publish": "dist"
     },
-    "fastf1_replay": {
-      "file": "backend/sources/fastf1_replay.py",
-      "selection": [
-        "driver=all discovers sorted driver numbers from session laps.",
-        "A single number or comma-separated numbers restricts the replay."
-      ],
-      "frame_processing": [
-        "Loads telemetry for each selected driver.",
-        "Chooses team colors from TEAM_COLOURS and falls back to a deterministic palette.",
-        "Computes longitudinal G from speed change over telemetry time.",
-        "Calibrates maximum mechanical braking G per driver.",
-        "Subtracts an estimated aerodynamic drag term from braking deceleration.",
-        "Converts mechanical braking to 0..100 and smooths it with a nine-sample moving average.",
-        "Normalizes X/Y using per-driver telemetry bounds with square aspect-ratio preservation.",
-        "Derives the current turn from circuit corner distances."
-      ],
-      "replay_timing": "Uses a timestamp min-heap k-way merge and sleeps only as needed to approximate original elapsed time."
-    },
-    "openf1_live": {
-      "file": "backend/sources/openf1_live.py",
-      "subscriptions": [
-        "car_data",
-        "position",
-        "lap_count"
-      ],
-      "frame_processing": [
-        "Maintains latest car state per driver.",
-        "Calculates longitudinal G from wall-clock speed changes when the interval is positive and below one second.",
-        "Resolves a circuit from precomputed bounds, or uses adaptive bounds if no lookup matches.",
-        "Normalizes coordinates with backend.sources.base.normalise_coords.",
-        "Uses precomputed corner lookups for turn labels.",
-        "Emits only when car_data arrives, after merging the latest position and lap data."
-      ],
-      "lookup_files": [
-        "backend/sources/circuit_bounds.json",
-        "backend/sources/circuit_corners.json"
-      ]
+    "environment_variables": {
+      "VITE_API_BASE_URL": "Base URL of Scittse-Backend (defaults to http://127.0.0.1:8000 on localhost, empty string in prod)",
+      "VITE_TELEMETRY_WS_URL": "Optional explicit override; auto-derived as ws(s)://<host>/ws/telemetry",
+      "VITE_PITWALL_WS_URL": "Optional explicit override; auto-derived as ws(s)://<host>/ws/pitwall"
     }
-  },
-  "ml_pipeline": {
-    "dataset_builder": {
-      "file": "ml/dataset_builder.py",
-      "purpose": "Build a clean, physics-corrected lap dataset from FastF1 race or sprint sessions.",
-      "steps": [
-        "Load sessions for configured seasons and session types.",
-        "Remove pit-in, pit-out, non-track, invalid compound, missing, and outlier laps.",
-        "Keep lap times above 60 seconds and below 200 seconds.",
-        "Reject times slower than both 107 percent of the session fastest lap and session median plus five seconds.",
-        "Count prior safety-car or non-normal track-status laps by driver and lap.",
-        "Estimate fuel load using circuit burn rates, 110 kg starting fuel, and a 0.6 safety-car burn factor.",
-        "Subtract the configured fuel time penalty from lap time.",
-        "Nearest-merge weather within three minutes; use missing values for later imputation.",
-        "Detect tire stint boundaries when TyreLife does not increment by exactly one.",
-        "Engineer squared tire life, EWMA degradation, delta to stint best, session progress, compound encoding, fresh-tire interaction, and regulatory era.",
-        "Write the final dataset to Parquet."
-      ],
-      "defaults": {
-        "years": "2019..2025",
-        "session_types": [
-          "R"
-        ],
-        "min_stint_laps": 4,
-        "max_stint_laps": 45,
-        "workers": 1,
-        "output": "./scittse_tire_dataset.parquet"
-      }
-    },
-    "training": {
-      "file": "ml/train_tire_model.py",
-      "target": "FuelCorrectedLapTime",
-      "features": [
-        "TyreLife",
-        "TyreLifeSquared",
-        "CompoundOrdinal",
-        "FreshTyre",
-        "FreshTyre_x_TyreLife",
-        "LapNumber",
-        "SessionProgressPct",
-        "CircuitEncoded",
-        "TrackTemp",
-        "AirTemp",
-        "Humidity",
-        "Pressure",
-        "WindSpeed",
-        "EraEncoded"
-      ],
-      "anti_leakage": [
-        "DegradationRate_s_per_lap is not trained because it derives from the target.",
-        "DeltaToStintBest_s is not trained because it derives from the target.",
-        "The train/test split is temporal rather than random."
-      ],
-      "split": {
-        "training_years": "2018..2023",
-        "test_years": "2024..2025"
-      },
-      "xgboost_defaults": {
-        "objective": "reg:squarederror",
-        "eval_metric": "rmse",
-        "n_estimators": 1000,
-        "learning_rate": 0.03,
-        "max_depth": 4,
-        "min_child_weight": 20,
-        "subsample": 0.7,
-        "colsample_bytree": 0.7,
-        "gamma": 0.5,
-        "reg_alpha": 2.0,
-        "reg_lambda": 5.0,
-        "early_stopping_rounds": 50,
-        "tree_method": "hist",
-        "random_state": 42,
-        "n_jobs": -1
-      },
-      "artifacts": [
-        "ml/models/tire_degradation_model.ubj",
-        "ml/models/circuit_encoding.json",
-        "ml/models/model_config.json",
-        "ml/models/tire_model_metrics.json"
-      ]
-    },
-    "inference_service": {
-      "file": "ml/inference.py",
-      "feature_logic": [
-        "Maps SOFT, MEDIUM, HARD to ordinal values 0, 1, 2.",
-        "Projects tire life and lap number forward for each requested offset.",
-        "Derives session progress from total race laps, then explicit progress, then a 60-lap fallback.",
-        "Derives era from explicit era_encoded, then year >= 2022, then modern era.",
-        "Uses circuit target encoding or __global_mean__ fallback.",
-        "Builds the exact feature order from model_config.json.",
-        "Returns predictions rounded to three decimals and a first-to-last delta."
-      ],
-      "configuration_environment": {
-        "SCITTSE_MODEL_PATH": "defaults to ./models/tire_degradation_model.ubj",
-        "SCITTSE_CIRCUIT_PATH": "defaults to ./models/circuit_encoding.json",
-        "SCITTSE_MODEL_CONFIG_PATH": "defaults to ./models/model_config.json",
-        "SCITTSE_INFERENCE_HOST": "defaults to 0.0.0.0",
-        "SCITTSE_INFERENCE_PORT": "defaults to 8001"
-      }
-    },
-    "stint_context": {
-      "file": "ml/stint_context.py",
-      "purpose": "Alternative stateful, lap-by-lap inference API for callers that maintain a stint.",
-      "behavior": [
-        "start_stint resets tire-life and stint history while preserving absolute lap number.",
-        "add_lap updates tire life and lap number, tracks stint best, builds model features, predicts one lap, and returns diagnostics.",
-        "Degradation diagnostics use EWMA span 5.",
-        "The class loads the same model, circuit map, and model config artifacts."
-      ]
-    }
-  },
-  "configuration_and_operations": {
-    "redis": {
-      "compose_file": "docker-compose.yml",
-      "host": "localhost",
-      "port": 6379,
-      "persistence": "disabled with --save '' and --appendonly no",
-      "network": "scittse-network"
-    },
-    "telemetry_gateway": {
-      "port": 8000,
-      "cors": "CORS_ALLOW_ORIGINS is a comma-separated override; otherwise local Vite, preview, and port 3000 origins are allowed."
-    },
-    "ingestion": {
-      "source_selector": "DATA_SOURCE",
-      "default_source": "fastf1",
-      "fastf1_cli": [
-        "--year",
-        "--track",
-        "--session",
-        "--driver"
-      ],
-      "default_fastf1_values": {
-        "year": 2024,
-        "track": "Silverstone",
-        "session": "R",
-        "driver": "all"
-      }
-    },
-    "commands": [
-      {
-        "purpose": "Start Redis",
-        "command": "docker-compose up -d"
-      },
-      {
-        "purpose": "Start telemetry gateway on Windows",
-        "command": ".\\run_backend.bat"
-      },
-      {
-        "purpose": "Start all-driver FastF1 replay on Windows",
-        "command": ".\\run_ingestion.bat 2024 Silverstone R"
-      },
-      {
-        "purpose": "Start selected FastF1 drivers on Windows",
-        "command": ".\\run_ingestion.bat 2024 Silverstone R \"1,4,44,16,11\""
-      },
-      {
-        "purpose": "Start OpenF1 live ingestion on Windows",
-        "command": "set DATA_SOURCE=openf1 && python backend\\ingestion.py"
-      },
-      {
-        "purpose": "Start inference service",
-        "command": "cd ml && python inference.py"
-      },
-      {
-        "purpose": "Start frontend",
-        "command": "cd frontend && npm run dev"
-      }
-    ]
   },
   "ui_layout": {
     "implementation": "frontend/src/index.css",
     "grid": {
       "columns": [
-        "300px",
+        "280px",
         "1fr",
-        "340px"
+        "310px",
+        "390px"
       ],
       "rows": [
         "56px",
         "1fr"
       ],
       "areas": [
-        "header header header",
-        "left center right"
+        "header header header header",
+        "left center right pitwall"
       ]
     },
     "areas": {
       "header": "StatusBar",
       "left": "TelemetryPanel",
-      "center": "TrackMap",
-      "right": [
-        "StintProjection",
-        "LapTimingTable"
-      ]
-    },
-    "design_system": {
-      "background": "#0a0a0f",
-      "primary_accents": [
-        "#e10600",
-        "#00d4ff",
-        "#ff8c00",
-        "#00e676",
-        "#b388ff"
+      "center": [
+        "TrackMap",
+        "PlaybackBar"
       ],
-      "font_heading": "Inter with system fallback",
-      "font_mono": "JetBrains Mono, Fira Code, Cascadia Code",
-      "panel_style": "dark glassmorphism with subtle borders and backdrop blur"
+      "right": [
+        "TimingTower",
+        "LapTimingTable"
+      ],
+      "pitwall": "PitWallPanel"
     }
   },
   "source_inventory": {
     "frontend": [
       "frontend/src/main.jsx",
       "frontend/src/App.jsx",
+      "frontend/src/config.js",
       "frontend/src/index.css",
       "frontend/src/hooks/useTelemetry.js",
-      "frontend/src/hooks/useInference.js",
-      "frontend/src/components/TrackMap.jsx",
-      "frontend/src/components/TelemetryPanel.jsx",
+      "frontend/src/hooks/usePitWall.js",
       "frontend/src/components/StatusBar.jsx",
-      "frontend/src/components/StintProjection.jsx",
-      "frontend/src/components/LapTimingTable.jsx"
+      "frontend/src/components/TelemetryPanel.jsx",
+      "frontend/src/components/TrackMap.jsx",
+      "frontend/src/components/PlaybackBar.jsx",
+      "frontend/src/components/TimingTower.jsx",
+      "frontend/src/components/LapTimingTable.jsx",
+      "frontend/src/components/RaceLauncherModal.jsx",
+      "frontend/src/components/PitWallPanel.jsx",
+      "frontend/src/components/PitWallRadioFeed.jsx",
+      "frontend/src/components/PitWallChat.jsx",
+      "frontend/src/components/PitWallStrategy.jsx",
+      "frontend/src/components/PitWallCoaching.jsx",
+      "frontend/src/components/PitWallEvals.jsx",
+      "frontend/src/components/MarkdownText.jsx"
     ],
-    "backend": [
-      "backend/main.py",
-      "backend/ingestion.py",
-      "backend/sources/base.py",
-      "backend/sources/fastf1_replay.py",
-      "backend/sources/openf1_live.py",
-      "backend/sources/generate_circuit_data.py",
-      "backend/sources/circuit_bounds.json",
-      "backend/sources/circuit_corners.json"
-    ],
-    "ml": [
-      "ml/dataset_builder.py",
-      "ml/train_tire_model.py",
-      "ml/inference.py",
-      "ml/stint_context.py",
-      "ml/test_stint_context.py",
-      "ml/models/tire_degradation_model.ubj"
-    ],
-    "operations": [
-      "docker-compose.yml",
-      "requirements.txt",
-      "frontend/package.json",
-      "run_backend.bat",
-      "run_ingestion.bat",
-      "pyrightconfig.json",
-      "README.md"
-    ],
-    "legacy": [
-      {
-        "file": "index.html",
-        "status": "legacy standalone implementation",
-        "behavior": "Directly opens both WebSockets, updates DOM metrics, draws a single canvas track path, and sends inference requests.",
-        "not_active_in_vite": true
-      }
+    "docs_and_config": [
+      "README.md",
+      "PROJECT_LOGIC.json",
+      "netlify.toml",
+      "docs/PIT_WALL_FRONTEND_HANDOFF.md",
+      "docs/INTERVIEW_QA_FRONTEND.md"
     ]
-  },
-  "known_behavioral_notes": [
-    "The telemetry gateway forwards Redis frames to every connected WebSocket client but does not currently reconnect or report Redis errors through an API response.",
-    "Frontend demo fallback is intentional and makes the UI usable without backend services.",
-    "FastF1 replay uses source telemetry time; OpenF1 longitudinal G uses arrival wall-clock time.",
-    "The active frontend package currently declares React 19 even though the README badge describes React 18; the package manifest is the runtime source of truth.",
-    "The active inference service defaults to relative model paths; run it from a working directory where those paths resolve, or set the SCITTSE_* path variables.",
-    "The root index.html and the React UI represent two generations of the interface; only the Vite React entry point is used by frontend/package.json scripts."
-  ]
+  }
 }
