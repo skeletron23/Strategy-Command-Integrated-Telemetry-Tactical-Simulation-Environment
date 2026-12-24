@@ -1,7 +1,22 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '../config';
 
-const YEARS = [2026, 2025, 2024, 2023, 2022, 2021, 2020];
+const DEFAULT_YEARS = [2026, 2025, 2024, 2023, 2022];
+
+const SESSION_LABELS = {
+  FP1: 'FP1 · Practice 1',
+  FP2: 'FP2 · Practice 2',
+  FP3: 'FP3 · Practice 3',
+  SQ: 'SQ · Sprint Qualifying',
+  SS: 'SS · Sprint Shootout',
+  S: 'S · Sprint',
+  Q: 'Q · Qualifying',
+  R: 'R · Race',
+};
+
+function formatSessionOption(code) {
+  return SESSION_LABELS[code] || code;
+}
 
 export default function RaceLauncherModal({
   isOpen,
@@ -10,15 +25,16 @@ export default function RaceLauncherModal({
   onStartBackend,
   promptBanner = null,
 }) {
-  const [sourceTab, setSourceTab] = useState('fastf1');
   const [cachedSessions, setCachedSessions] = useState([]);
   const [fastf1Enabled, setFastf1Enabled] = useState(true);
-  const [replayFile, setReplayFile] = useState(null);
   const [scheduleEvents, setScheduleEvents] = useState([]);
-  const [year, setYear] = useState(2024);
-  const [track, setTrack] = useState('British Grand Prix');
-  const [sessionType, setSessionType] = useState('R');
-  const [availableSessions, setAvailableSessions] = useState(['FP1', 'FP2', 'FP3', 'Q', 'R']);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+
+  // Multi-step cascading selection: Year -> Race -> Session
+  const [year, setYear] = useState('');
+  const [track, setTrack] = useState('');
+  const [sessionType, setSessionType] = useState('');
+  const [replayFile, setReplayFile] = useState(null);
 
   const [roster, setRoster] = useState([]);
   const [selectedDrivers, setSelectedDrivers] = useState('all'); // 'all' | number[]
@@ -28,11 +44,6 @@ export default function RaceLauncherModal({
   const [loadingRoster, setLoadingRoster] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState(null);
-
-  const selectionRef = React.useRef({ year, track, sessionType });
-  useEffect(() => {
-    selectionRef.current = { year, track, sessionType };
-  }, [year, track, sessionType]);
 
   // Close on Escape key
   useEffect(() => {
@@ -44,55 +55,116 @@ export default function RaceLauncherModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  // Load cached/cloud sessions once when modal opens and backend is available
+  // Load cached/cloud sessions when modal opens and backend is available
   useEffect(() => {
     if (!isOpen || !API_BASE_URL || !backendConnected) return;
+    let cancelled = false;
     fetch(`${API_BASE_URL}/api/sessions/cached`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!data) return;
-        const list = data.sessions || [];
-        setCachedSessions(list);
-        const f1On = data.fastf1_enabled !== false;
-        setFastf1Enabled(f1On);
-        if (list.length > 0) {
-          const cur = selectionRef.current;
-          const match = list.find(
-            (s) => s.year === cur.year && s.track === cur.track && s.session === cur.sessionType
-          ) || list[0];
-          setYear(match.year);
-          setTrack(match.track);
-          setSessionType(match.session);
-          setReplayFile(match.file || null);
-        }
+        if (cancelled || !data) return;
+        setCachedSessions(data.sessions || []);
+        setFastf1Enabled(data.fastf1_enabled !== false);
       })
-      .catch(() => {});
+      .catch(() => { });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, backendConnected]);
 
-  // Load event schedule whenever year changes in FastF1 tab (only when FastF1 is enabled)
+  // Step 1 options: Years
+  const yearOptions = useMemo(() => {
+    const cachedYears = cachedSessions.map((s) => Number(s.year)).filter(Boolean);
+    const merged = fastf1Enabled
+      ? new Set([...DEFAULT_YEARS, ...cachedYears])
+      : new Set(cachedYears);
+    return Array.from(merged).sort((a, b) => b - a);
+  }, [cachedSessions, fastf1Enabled]);
+
+  // Load event schedule whenever a year is picked (only when FastF1 is enabled)
   useEffect(() => {
-    if (!isOpen || sourceTab !== 'fastf1' || !fastf1Enabled || !API_BASE_URL || !backendConnected) return;
+    if (!isOpen || !year || !fastf1Enabled || !API_BASE_URL || !backendConnected) {
+      setScheduleEvents([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSchedule(true);
     setError(null);
     fetch(`${API_BASE_URL}/api/sessions/schedule?year=${year}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Schedule unavailable'))))
       .then((data) => {
+        if (cancelled) return;
         if (data?.fastf1_enabled === false) {
           setFastf1Enabled(false);
           setScheduleEvents([]);
           return;
         }
-        const evs = data?.events || [];
-        setScheduleEvents(evs);
-        if (evs.length > 0 && !evs.some((e) => e.track === track)) {
-          setTrack(evs[0].track);
-          setAvailableSessions(evs[0].sessions || ['R']);
-        }
+        setScheduleEvents(data?.events || []);
       })
       .catch((err) => {
+        if (cancelled) return;
         setScheduleEvents([]);
         setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSchedule(false);
       });
-  }, [isOpen, sourceTab, year, backendConnected, fastf1Enabled, track]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, year, backendConnected, fastf1Enabled]);
+
+  // Step 2 options: Races for selected year
+  const raceOptions = useMemo(() => {
+    if (!year) return [];
+    const numericYear = Number(year);
+    const byTrack = new Map();
+
+    if (fastf1Enabled && scheduleEvents.length > 0) {
+      for (const ev of scheduleEvents) {
+        if (ev?.track) {
+          byTrack.set(ev.track, {
+            track: ev.track,
+            label: ev.round != null ? `R${ev.round}: ${ev.track}` : ev.track,
+            sessions: ev.sessions || [],
+          });
+        }
+      }
+    }
+
+    for (const cs of cachedSessions) {
+      if (Number(cs.year) !== numericYear || !cs.track) continue;
+      if (!byTrack.has(cs.track)) {
+        byTrack.set(cs.track, {
+          track: cs.track,
+          label: cs.track,
+          sessions: [],
+        });
+      }
+    }
+
+    return Array.from(byTrack.values());
+  }, [year, fastf1Enabled, scheduleEvents, cachedSessions]);
+
+  // Step 3 options: Sessions for selected year + race
+  const sessionOptions = useMemo(() => {
+    if (!year || !track) return [];
+    const numericYear = Number(year);
+    const set = new Set();
+
+    const matchedRace = raceOptions.find((r) => r.track === track);
+    if (matchedRace?.sessions?.length) {
+      for (const s of matchedRace.sessions) set.add(s);
+    }
+
+    for (const cs of cachedSessions) {
+      if (Number(cs.year) === numericYear && cs.track === track && cs.session) {
+        set.add(cs.session);
+      }
+    }
+
+    return Array.from(set);
+  }, [year, track, raceOptions, cachedSessions]);
 
   const fetchRoster = useCallback(async (yr, trk, sess, file = null) => {
     if (!API_BASE_URL || !backendConnected) return;
@@ -118,36 +190,49 @@ export default function RaceLauncherModal({
     }
   }, [backendConnected]);
 
-  // Populate roster when tab or selected race changes
+  // Populate roster once all 3 steps are chosen
   useEffect(() => {
-    if (!isOpen || sourceTab !== 'fastf1') return;
-    if (!backendConnected) {
-      setRoster([]);
+    if (!isOpen || !backendConnected || !year || !track || !sessionType) {
       return;
     }
-    fetchRoster(year, track, sessionType, replayFile);
-  }, [isOpen, sourceTab, backendConnected, year, track, sessionType, replayFile, fetchRoster]);
+    const cachedMatch = cachedSessions.find(
+      (cs) =>
+        Number(cs.year) === Number(year) &&
+        cs.track === track &&
+        cs.session === sessionType
+    );
+    const matchedFile = cachedMatch?.file || null;
+    setReplayFile(matchedFile);
+    fetchRoster(year, track, sessionType, matchedFile);
+  }, [isOpen, backendConnected, year, track, sessionType, cachedSessions, fetchRoster]);
 
   if (!isOpen) return null;
 
-  function handleSelectCached(cs) {
-    setYear(cs.year);
-    setTrack(cs.track);
-    setSessionType(cs.session);
-    setReplayFile(cs.file || null);
-    fetchRoster(cs.year, cs.track, cs.session, cs.file || null);
+  function handleSelectYear(nextYear) {
+    setYear(nextYear);
+    setTrack('');
+    setSessionType('');
+    setReplayFile(null);
+    setRoster([]);
+    setSelectedDrivers('all');
+    setError(null);
   }
 
-  function handleSelectEvent(newTrack) {
-    setTrack(newTrack);
+  function handleSelectRace(nextTrack) {
+    setTrack(nextTrack);
+    setSessionType('');
     setReplayFile(null);
-    const ev = scheduleEvents.find((e) => e.track === newTrack);
-    if (ev?.sessions) {
-      setAvailableSessions(ev.sessions);
-      if (!ev.sessions.includes(sessionType)) {
-        setSessionType(ev.sessions.includes('R') ? 'R' : ev.sessions[0]);
-      }
-    }
+    setRoster([]);
+    setSelectedDrivers('all');
+    setError(null);
+  }
+
+  function handleSelectSession(nextSession) {
+    setSessionType(nextSession);
+    setReplayFile(null);
+    setRoster([]);
+    setSelectedDrivers('all');
+    setError(null);
   }
 
   function toggleDriver(driverNum) {
@@ -168,9 +253,11 @@ export default function RaceLauncherModal({
     return selectedDrivers === 'all' || selectedDrivers.includes(driverNum);
   }
 
+  const selectionComplete = Boolean(year && track && sessionType);
   const selectedCount = selectedDrivers === 'all' ? roster.length : selectedDrivers.length;
 
   async function handleLaunch() {
+    if (!selectionComplete) return;
     setLaunching(true);
     setError(null);
     try {
@@ -179,7 +266,7 @@ export default function RaceLauncherModal({
       }
 
       await onStartBackend({
-        source: sourceTab === 'openf1' ? 'openf1' : (replayFile ? 'compact' : 'fastf1'),
+        source: replayFile ? 'compact' : 'fastf1',
         year: Number(year),
         track,
         session: sessionType,
@@ -203,7 +290,7 @@ export default function RaceLauncherModal({
           <div>
             <h2>Race Control &amp; Stream Launcher</h2>
             <p className="launcher-modal__sub">
-              Select a Grand Prix session and grid drivers to begin streaming telemetry.
+              Select the season year, Grand Prix, and session to begin streaming telemetry.
             </p>
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose}>✕</button>
@@ -215,25 +302,6 @@ export default function RaceLauncherModal({
           </div>
         )}
 
-        {/* Source Tabs */}
-        <div className="launcher-tabs">
-          <button
-            type="button"
-            className={`launcher-tab ${sourceTab === 'fastf1' ? 'is-active' : ''}`}
-            onClick={() => setSourceTab('fastf1')}
-          >
-            FastF1 Historical Replay {!backendConnected ? '(Connecting…)' : ''}
-          </button>
-          <button
-            type="button"
-            className={`launcher-tab ${sourceTab === 'openf1' ? 'is-active' : ''}`}
-            disabled={!backendConnected}
-            onClick={() => setSourceTab('openf1')}
-          >
-            OpenF1 Live Feed
-          </button>
-        </div>
-
         <div className="launcher-modal__body">
           {!backendConnected && (
             <div className="launcher-notice">
@@ -241,85 +309,81 @@ export default function RaceLauncherModal({
             </div>
           )}
 
-          {sourceTab === 'fastf1' && backendConnected && (
-            <>
-              <div className="launcher-label">
-                {fastf1Enabled ? 'Instant Cached Sessions' : 'Available Race Replays'}
+          {backendConnected && (
+            <div className="launcher-section">
+              <div className="launcher-grid-3">
+                <label className="launcher-field">
+                  <span className="launcher-label">
+                    <span className={`launcher-step ${year ? 'is-done' : 'is-active'}`}>1</span>
+                    Year
+                  </span>
+                  <select
+                    value={year}
+                    onChange={(e) => handleSelectYear(e.target.value)}
+                    disabled={yearOptions.length === 0}
+                  >
+                    <option value="">
+                      {yearOptions.length === 0 ? 'Loading years…' : 'Select year…'}
+                    </option>
+                    {yearOptions.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="launcher-field">
+                  <span className="launcher-label">
+                    <span className={`launcher-step ${track ? 'is-done' : year ? 'is-active' : ''}`}>2</span>
+                    Race
+                  </span>
+                  <select
+                    value={track}
+                    onChange={(e) => handleSelectRace(e.target.value)}
+                    disabled={!year || loadingSchedule || raceOptions.length === 0}
+                  >
+                    <option value="">
+                      {!year
+                        ? 'Select year first…'
+                        : loadingSchedule
+                          ? 'Loading races…'
+                          : raceOptions.length === 0
+                            ? 'No races available'
+                            : 'Select race…'}
+                    </option>
+                    {raceOptions.map((r) => (
+                      <option key={r.track} value={r.track}>{r.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="launcher-field">
+                  <span className="launcher-label">
+                    <span className={`launcher-step ${sessionType ? 'is-done' : track ? 'is-active' : ''}`}>3</span>
+                    Session
+                  </span>
+                  <select
+                    value={sessionType}
+                    onChange={(e) => handleSelectSession(e.target.value)}
+                    disabled={!track || sessionOptions.length === 0}
+                  >
+                    <option value="">
+                      {!track
+                        ? 'Select race first…'
+                        : sessionOptions.length === 0
+                          ? 'No sessions available'
+                          : 'Select session…'}
+                    </option>
+                    {sessionOptions.map((s) => (
+                      <option key={s} value={s}>{formatSessionOption(s)}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
-              {cachedSessions.length > 0 && (
-                <div className="launcher-section">
-                  <div className="cached-chips">
-                    {cachedSessions.map((cs) => {
-                      const active = cs.year === year && cs.track === track && cs.session === sessionType;
-                      return (
-                        <button
-                          key={`${cs.year}-${cs.track}-${cs.session}`}
-                          type="button"
-                          className={`cached-chip ${active ? 'is-active' : ''}`}
-                          onClick={() => handleSelectCached(cs)}
-                        >
-                          <span>{cs.year} {cs.track}</span>
-                          <span className="cached-chip__tag">{cs.session}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {fastf1Enabled && (
-                <div className="launcher-grid-3">
-                  <label className="launcher-field">
-                    <span className="launcher-label">Season</span>
-                    <select value={year} onChange={(e) => { setReplayFile(null); setYear(Number(e.target.value)); }}>
-                      {YEARS.map((y) => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="launcher-field">
-                    <span className="launcher-label">Grand Prix</span>
-                    {scheduleEvents.length > 0 ? (
-                      <select value={track} onChange={(e) => handleSelectEvent(e.target.value)}>
-                        {scheduleEvents.map((ev) => (
-                          <option key={ev.round} value={ev.track}>
-                            R{ev.round}: {ev.track}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        value={track}
-                        onChange={(e) => { setReplayFile(null); setTrack(e.target.value); }}
-                        placeholder="e.g. Silverstone"
-                      />
-                    )}
-                  </label>
-
-                  <label className="launcher-field">
-                    <span className="launcher-label">Session</span>
-                    <select value={sessionType} onChange={(e) => { setReplayFile(null); setSessionType(e.target.value); }}>
-                      {availableSessions.map((s) => (
-                        <option key={s} value={s}>{s}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              )}
-            </>
-          )}
-
-          {sourceTab === 'openf1' && (
-            <div className="launcher-notice">
-              Connects to <code>wss://api.openf1.org/v1/ws</code> during a live Formula 1 session.
-              All active drivers stream automatically unless filtered below.
             </div>
           )}
 
           {/* Playback Options */}
-          {sourceTab !== 'openf1' && backendConnected && (
+          {backendConnected && selectionComplete && (
             <div className="launcher-grid-2">
               <label className="launcher-field">
                 <span className="launcher-label">Initial Speed</span>
@@ -346,7 +410,7 @@ export default function RaceLauncherModal({
           )}
 
           {/* Driver Grid Selector */}
-          {sourceTab !== 'openf1' && backendConnected && (
+          {backendConnected && selectionComplete && (
             <div className="launcher-section">
               <div className="launcher-drivers-bar">
                 <span className="launcher-label" style={{ marginBottom: 0 }}>
@@ -402,7 +466,7 @@ export default function RaceLauncherModal({
           <button
             type="button"
             className="ctrl-btn ctrl-btn--primary"
-            disabled={!backendConnected || launching || (sourceTab !== 'openf1' && selectedCount === 0)}
+            disabled={!backendConnected || launching || !selectionComplete || selectedCount === 0}
             onClick={handleLaunch}
           >
             {launching ? 'Starting Stream…' : '▶ Launch Race Stream'}
