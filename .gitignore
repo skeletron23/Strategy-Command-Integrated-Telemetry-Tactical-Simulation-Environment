@@ -29,3 +29,6 @@ ml/scittse_tire_dataset.parquet
 
 # Pyre configuration
 .pyre_configuration
+
+# Local study notes (never push to repo or prod builds)
+docs/INTERVIEW_QA_*.md
